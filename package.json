@@ -1,0 +1,16 @@
+{
+  "name": "road-trip-weather",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Mobile-first road trip weather planner with a browser UI and MCP stdio tool.",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js",
+    "mcp": "node mcp-server.js",
+    "check": "node --check server.js && node --check mcp-server.js && node --check src/planner.js && node --check public/app.js && node --check netlify/functions/plan.js && node --check netlify/functions/health.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

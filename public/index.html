@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Road Trip Weather</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <main class="app-shell">
+      <section class="planner-panel" aria-labelledby="app-title">
+        <div class="title-row">
+          <div>
+            <p class="eyebrow">Road trip forecast</p>
+            <h1 id="app-title">Road Trip Weather</h1>
+          </div>
+          <div class="planner-actions">
+            <div class="status-pill" id="statusPill">Ready</div>
+            <button id="editTrip" class="secondary-action hidden" type="button">Edit</button>
+          </div>
+        </div>
+
+        <form id="tripForm" class="trip-form">
+          <label>
+            <span>From</span>
+            <input id="from" name="from" autocomplete="address-level2" value="Hurricane, WV" required>
+          </label>
+
+          <label>
+            <span>To</span>
+            <input id="to" name="to" autocomplete="address-level2" value="Columbus, OH" required>
+          </label>
+
+          <label>
+            <span>Leave</span>
+            <input id="departureTime" name="departureTime" type="datetime-local" required>
+          </label>
+
+          <button type="submit">Plan trip</button>
+        </form>
+      </section>
+
+      <section class="results-panel" aria-live="polite">
+        <div id="emptyState" class="empty-state">
+          <div class="empty-map"></div>
+          <p>Enter your trip details to see the route forecast.</p>
+        </div>
+
+        <div id="results" class="results hidden">
+          <div class="summary-band">
+            <div>
+              <p class="eyebrow" id="routeProvider">Route</p>
+              <h2 id="routeTitle">Trip forecast</h2>
+            </div>
+            <div class="summary-grid">
+              <div>
+                <span id="distance">--</span>
+                <small>miles</small>
+              </div>
+              <div>
+                <span id="duration">--</span>
+                <small>drive</small>
+              </div>
+              <div>
+                <span id="risk">--</span>
+                <small>risk</small>
+              </div>
+            </div>
+          </div>
+
+          <div class="view-tabs" role="tablist" aria-label="Forecast views">
+            <button id="mapTab" class="active" type="button" role="tab" aria-selected="true">Map</button>
+            <button id="listTab" type="button" role="tab" aria-selected="false">List</button>
+          </div>
+
+          <section id="mapView" class="map-view" role="tabpanel" aria-labelledby="mapTab">
+            <div id="mapCanvas" class="map-canvas"></div>
+          </section>
+
+          <section id="listView" class="list-view hidden" role="tabpanel" aria-labelledby="listTab">
+            <div id="forecastList" class="forecast-list"></div>
+          </section>
+
+          <div id="warnings" class="warnings hidden"></div>
+        </div>
+      </section>
+    </main>
+
+    <script src="/app.js"></script>
+  </body>
+</html>
