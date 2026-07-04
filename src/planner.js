@@ -6,6 +6,7 @@ const METERS_PER_MILE = 1609.344;
 const MAX_WEATHER_POINTS = 72;
 const SPEED_LIMIT_OFFSET_MPH = 7;
 const DEFAULT_INTERVAL_MINUTES = 15;
+const FETCH_TIMEOUT_MS = 10000;
 
 const weatherCodes = {
   0: "Clear",
@@ -81,20 +82,28 @@ function round(value, digits = 1) {
 }
 
 async function fetchJson(url, options = {}) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs || FETCH_TIMEOUT_MS);
+
   const response = await fetch(url, {
     ...options,
+    signal: controller.signal,
     headers: {
       "User-Agent": USER_AGENT,
       Accept: "application/json",
       ...(options.headers || {})
     }
-  });
+  }).finally(() => clearTimeout(timeout));
 
   if (!response.ok) {
     throw new Error(`${url.hostname} returned HTTP ${response.status}.`);
   }
 
-  return response.json();
+  try {
+    return await response.json();
+  } catch (error) {
+    throw new Error(`${url.hostname} returned a non-JSON response.`);
+  }
 }
 
 async function geocodeCity(query) {
@@ -288,17 +297,19 @@ function riskFromWeather(code, windMph, precipitationProbability, visibilityMete
   return "low";
 }
 
-async function forecastForSample(sample) {
+function forecastUrlForSamples(samples) {
   const url = new URL(OPEN_METEO_URL);
-  url.searchParams.set("latitude", sample.lat);
-  url.searchParams.set("longitude", sample.lon);
+  url.searchParams.set("latitude", samples.map((sample) => sample.lat).join(","));
+  url.searchParams.set("longitude", samples.map((sample) => sample.lon).join(","));
   url.searchParams.set("hourly", "temperature_2m,precipitation_probability,weather_code,wind_speed_10m,visibility");
   url.searchParams.set("temperature_unit", "fahrenheit");
   url.searchParams.set("wind_speed_unit", "mph");
   url.searchParams.set("timezone", "GMT");
   url.searchParams.set("forecast_days", "16");
+  return url;
+}
 
-  const data = await fetchJson(url);
+function weatherFromForecastData(sample, data) {
   const hourly = data.hourly || {};
   if (!Array.isArray(hourly.time) || hourly.time.length === 0) {
     throw new Error("Weather forecast did not include hourly data.");
@@ -328,29 +339,56 @@ async function forecastForSample(sample) {
   };
 }
 
+async function forecastForSample(sample) {
+  const data = await fetchJson(forecastUrlForSamples([sample]));
+  return weatherFromForecastData(sample, Array.isArray(data) ? data[0] : data);
+}
+
+async function forecastsForSamples(samples) {
+  if (samples.length === 0) {
+    return [];
+  }
+
+  const data = await fetchJson(forecastUrlForSamples(samples), { timeoutMs: 15000 });
+  const forecasts = Array.isArray(data) ? data : [data];
+  if (forecasts.length !== samples.length) {
+    throw new Error("Weather forecast count did not match route sample count.");
+  }
+
+  return samples.map((sample, index) => weatherFromForecastData(sample, forecasts[index]));
+}
+
 async function attachWeather(samples, warnings) {
   if (samples.length > MAX_WEATHER_POINTS) {
     warnings.push(`Weather was fetched for the first ${MAX_WEATHER_POINTS} route points to stay within public API limits.`);
   }
 
   const limitedSamples = samples.slice(0, MAX_WEATHER_POINTS);
-  const enriched = [];
+  try {
+    const forecasts = await forecastsForSamples(limitedSamples);
+    return limitedSamples.map((sample, index) => ({
+      ...sample,
+      weather: forecasts[index]
+    })).concat(samples.slice(MAX_WEATHER_POINTS));
+  } catch (error) {
+    warnings.push(`Batched weather lookup failed: ${error.message}`);
+  }
 
-  for (const sample of limitedSamples) {
+  const enriched = await Promise.all(limitedSamples.map(async (sample) => {
     try {
-      enriched.push({
+      return {
         ...sample,
         weather: await forecastForSample(sample)
-      });
+      };
     } catch (error) {
-      enriched.push({
+      warnings.push(`Weather lookup failed near mile ${sample.distanceMiles}: ${error.message}`);
+      return {
         ...sample,
         weather: null,
         weatherError: error.message
-      });
-      warnings.push(`Weather lookup failed near mile ${sample.distanceMiles}: ${error.message}`);
+      };
     }
-  }
+  }));
 
   return enriched.concat(samples.slice(MAX_WEATHER_POINTS));
 }

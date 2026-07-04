@@ -393,7 +393,13 @@ async function submitTrip(event) {
       },
       body: JSON.stringify(data)
     });
-    const payload = await response.json();
+    const responseText = await response.text();
+    let payload;
+    try {
+      payload = responseText ? JSON.parse(responseText) : {};
+    } catch (error) {
+      throw new Error(`Planning service returned ${response.status} ${response.statusText || "error"} instead of JSON.`);
+    }
     if (!response.ok || payload.error) {
       throw new Error(payload.error || "Planning failed.");
     }
