@@ -22,22 +22,40 @@ function datetimeLocalValue(date) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function setDepartureMinimum() {
-  const input = document.querySelector("#departureTime");
+function localDateFromInput(value) {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function minimumDepartureDate() {
   const date = new Date();
   date.setSeconds(0, 0);
-  input.min = datetimeLocalValue(date);
-  if (input.value && input.value < input.min) {
-    input.value = input.min;
+  date.setMinutes(date.getMinutes() + 1);
+  return date;
+}
+
+function setDepartureMinimum() {
+  const input = document.querySelector("#departureTime");
+  input.min = datetimeLocalValue(minimumDepartureDate());
+}
+
+function nextHalfHourOrHour(date = new Date()) {
+  const rounded = new Date(date);
+  rounded.setSeconds(0, 0);
+
+  if (rounded.getMinutes() < 30) {
+    rounded.setMinutes(30);
+  } else {
+    rounded.setHours(rounded.getHours() + 1, 0, 0, 0);
   }
+
+  return rounded;
 }
 
 function setDefaultDeparture() {
-  const date = new Date();
-  date.setMinutes(date.getMinutes() + 60);
-  date.setSeconds(0, 0);
-  document.querySelector("#departureTime").value = datetimeLocalValue(date);
   setDepartureMinimum();
+  document.querySelector("#departureTime").value = datetimeLocalValue(nextHalfHourOrHour());
 }
 
 function setDefaultCities() {
@@ -355,7 +373,9 @@ async function submitTrip(event) {
   setDepartureMinimum();
   const data = Object.fromEntries(new FormData(form).entries());
   const departureInput = document.querySelector("#departureTime");
-  if (data.departureTime < departureInput.min) {
+  const departureDate = localDateFromInput(data.departureTime);
+  const minimumDate = localDateFromInput(departureInput.min);
+  if (!departureDate || !minimumDate || departureDate < minimumDate) {
     departureInput.setCustomValidity("Choose a departure time that is not in the past.");
     departureInput.reportValidity();
     return;
@@ -389,7 +409,13 @@ async function submitTrip(event) {
   }
 }
 
+function clearDepartureError() {
+  document.querySelector("#departureTime").setCustomValidity("");
+}
+
 form.addEventListener("submit", submitTrip);
+document.querySelector("#departureTime").addEventListener("input", clearDepartureError);
+document.querySelector("#departureTime").addEventListener("change", clearDepartureError);
 editTrip.addEventListener("click", reopenPlanner);
 mapTab.addEventListener("click", () => switchView("map"));
 listTab.addEventListener("click", () => switchView("list"));
