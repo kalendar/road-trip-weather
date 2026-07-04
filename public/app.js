@@ -381,6 +381,7 @@ async function submitTrip(event) {
     return;
   }
   departureInput.setCustomValidity("");
+  data.departureTime = departureDate.toISOString();
   setStatus("Planning", "loading");
   form.querySelector("button").disabled = true;
 
