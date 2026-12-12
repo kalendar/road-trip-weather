@@ -11,8 +11,14 @@ const forecastList = document.querySelector("#forecastList");
 const warnings = document.querySelector("#warnings");
 const appShell = document.querySelector(".app-shell");
 const editTrip = document.querySelector("#editTrip");
+const reverseTrip = document.querySelector("#reverseTrip");
+const planTripButton = form.querySelector('[type="submit"]');
+const departureInput = document.querySelector("#departureTime");
+const fromPicker = createCityPicker(document.querySelector("#from"));
+const toPicker = createCityPicker(document.querySelector("#to"));
 
 let currentPlan = null;
+let renderedMap;
 
 function pad(value) {
   return String(value).padStart(2, "0");
@@ -58,11 +64,6 @@ function setDefaultDeparture() {
   document.querySelector("#departureTime").value = datetimeLocalValue(nextHalfHourOrHour());
 }
 
-function setDefaultCities() {
-  document.querySelector("#from").value = document.querySelector("#from").value || "Hurricane, WV";
-  document.querySelector("#to").value = document.querySelector("#to").value || "Columbus, OH";
-}
-
 function setStatus(text, state = "") {
   statusPill.textContent = text;
   statusPill.className = `status-pill ${state}`.trim();
@@ -72,7 +73,8 @@ function formatTime(isoString) {
   return new Intl.DateTimeFormat(undefined, {
     weekday: "short",
     hour: "numeric",
-    minute: "2-digit"
+    minute: "2-digit",
+    timeZoneName: "short"
   }).format(new Date(isoString));
 }
 
@@ -95,13 +97,17 @@ function riskLabel(value) {
 
 function weatherText(sample) {
   if (!sample.weather) {
-    return sample.weatherError || "Forecast unavailable";
+    return "Forecast unavailable";
   }
-  return `${sample.weather.summary}, ${sample.weather.temperatureF}°F`;
+  const { summary, temperatureF } = sample.weather;
+  return temperatureF == null ? summary : `${summary}, ${temperatureF}°F`;
 }
 
-function weatherKind(code) {
+function weatherKind(weather) {
+  const { code, isDay } = weather || {};
   if (code == null) return "unknown";
+  if (isDay === false && (code === 0 || code === 1)) return "clear-night";
+  if (isDay === false && code === 2) return "partly-cloudy-night";
   if (code === 0) return "sunny";
   if ([1].includes(code)) return "mostly-sunny";
   if ([2].includes(code)) return "partly-cloudy";
@@ -116,8 +122,10 @@ function weatherKind(code) {
 function weatherLabel(kind) {
   return {
     sunny: "Sunny",
+    "clear-night": "Clear night",
     "mostly-sunny": "Mostly sunny",
     "partly-cloudy": "Partly cloudy",
+    "partly-cloudy-night": "Partly cloudy night",
     cloudy: "Mostly cloudy",
     foggy: "Foggy",
     rainy: "Rainy",
@@ -134,6 +142,10 @@ function iconForKind(kind) {
         <circle cx="24" cy="24" r="8"></circle>
         <path d="M24 5v7M24 36v7M5 24h7M36 24h7M10.6 10.6l5 5M32.4 32.4l5 5M37.4 10.6l-5 5M15.6 32.4l-5 5"></path>
       </svg>`,
+    "clear-night": `
+      <svg viewBox="0 0 48 48" aria-hidden="true">
+        <path d="M39 29A16 16 0 0 1 19 9a16 16 0 1 0 20 20Z"></path>
+      </svg>`,
     "mostly-sunny": `
       <svg viewBox="0 0 48 48" aria-hidden="true">
         <circle cx="19" cy="19" r="7"></circle>
@@ -149,6 +161,11 @@ function iconForKind(kind) {
     cloudy: `
       <svg viewBox="0 0 48 48" aria-hidden="true">
         <path class="cloud-fill" d="M11 36h27a8 8 0 0 0 .7-16 12 12 0 0 0-23.2 3A7 7 0 0 0 11 36Z"></path>
+      </svg>`,
+    "partly-cloudy-night": `
+      <svg viewBox="0 0 48 48" aria-hidden="true">
+        <path d="M29 22A12 12 0 0 1 16 8a12 12 0 1 0 13 14Z"></path>
+        <path class="cloud-fill" d="M14 36h24a7 7 0 0 0 .5-14 11 11 0 0 0-21.1 2.8A6 6 0 0 0 14 36Z"></path>
       </svg>`,
     foggy: `
       <svg viewBox="0 0 48 48" aria-hidden="true">
@@ -180,86 +197,20 @@ function iconForKind(kind) {
 }
 
 function weatherIcon(sample, extraClass = "") {
-  const kind = weatherKind(sample.weather && sample.weather.code);
+  const kind = weatherKind(sample.weather);
   return `<span class="weather-icon ${kind} ${extraClass}" title="${weatherLabel(kind)}">${iconForKind(kind)}<span class="sr-only">${weatherLabel(kind)}</span></span>`;
 }
 
-function lonToTileX(lon, zoom) {
-  return ((lon + 180) / 360) * 2 ** zoom;
+function forecastSourceText(weather) {
+  if (!weather?.forecastTime) return "";
+  const interval = weather.forecastIntervalMinutes === 60 ? "Hourly" : "15-min";
+  return `${interval} forecast · ${formatTime(weather.forecastTime)}`;
 }
 
-function latToTileY(lat, zoom) {
-  const radians = (lat * Math.PI) / 180;
-  return ((1 - Math.log(Math.tan(radians) + 1 / Math.cos(radians)) / Math.PI) / 2) * 2 ** zoom;
-}
-
-function routeTileBounds(coordinates, zoom) {
-  const projected = coordinates.map(([lon, lat]) => ({
-    x: lonToTileX(lon, zoom),
-    y: latToTileY(lat, zoom)
-  }));
-  const xs = projected.map((point) => point.x);
-  const ys = projected.map((point) => point.y);
-  const minX = Math.min(...xs);
-  const maxX = Math.max(...xs);
-  const minY = Math.min(...ys);
-  const maxY = Math.max(...ys);
-  const xPad = Math.max((maxX - minX) * 0.16, 0.18);
-  const yPad = Math.max((maxY - minY) * 0.16, 0.18);
-
-  return {
-    minX: minX - xPad,
-    maxX: maxX + xPad,
-    minY: minY - yPad,
-    maxY: maxY + yPad
-  };
-}
-
-function chooseMapZoom(coordinates) {
-  let chosen = 4;
-  for (let zoom = 4; zoom <= 12; zoom += 1) {
-    const bounds = routeTileBounds(coordinates, zoom);
-    const columns = Math.ceil(bounds.maxX) - Math.floor(bounds.minX);
-    const rows = Math.ceil(bounds.maxY) - Math.floor(bounds.minY);
-    if (columns <= 7 && rows <= 9) {
-      chosen = zoom;
-    }
-  }
-  return chosen;
-}
-
-function mapProjection(bounds, zoom) {
-  return (lat, lon) => {
-    const x = ((lonToTileX(lon, zoom) - bounds.minX) / (bounds.maxX - bounds.minX)) * 100;
-    const y = ((latToTileY(lat, zoom) - bounds.minY) / (bounds.maxY - bounds.minY)) * 100;
-    return {
-      x: Math.max(3, Math.min(97, x)),
-      y: Math.max(3, Math.min(97, y))
-    };
-  };
-}
-
-function renderTiles(bounds, zoom) {
-  const minTileX = Math.floor(bounds.minX);
-  const maxTileX = Math.ceil(bounds.maxX);
-  const minTileY = Math.floor(bounds.minY);
-  const maxTileY = Math.ceil(bounds.maxY);
-  const scale = 2 ** zoom;
-  const tiles = [];
-
-  for (let x = minTileX; x < maxTileX; x += 1) {
-    for (let y = minTileY; y < maxTileY; y += 1) {
-      if (y < 0 || y >= scale) continue;
-      const wrappedX = ((x % scale) + scale) % scale;
-      const left = ((x - bounds.minX) / (bounds.maxX - bounds.minX)) * 100;
-      const top = ((y - bounds.minY) / (bounds.maxY - bounds.minY)) * 100;
-      const width = (1 / (bounds.maxX - bounds.minX)) * 100;
-      const height = (1 / (bounds.maxY - bounds.minY)) * 100;
-      tiles.push(`<img class="map-tile" src="https://tile.openstreetmap.org/${zoom}/${wrappedX}/${y}.png" alt="" style="left:${left}%;top:${top}%;width:${width}%;height:${height}%">`);
-    }
-  }
-
-  return tiles.join("");
+function renderTiles({ tiles, zoom, tileSize }) {
+  return tiles.map(({ x, y, left, top }) =>
+    `<img class="map-tile" src="https://tile.openstreetmap.org/${zoom}/${x}/${y}.png" alt="" style="left:${left}px;top:${top}px;width:${tileSize}px;height:${tileSize}px">`
+  ).join("");
 }
 
 function routePath(plan, project) {
@@ -271,39 +222,53 @@ function routePath(plan, project) {
     .join(" ");
 }
 
-function renderMap(plan) {
-  const zoom = chooseMapZoom(plan.route.coordinates);
-  const bounds = routeTileBounds(plan.route.coordinates, zoom);
-  const project = mapProjection(bounds, zoom);
-  const path = routePath(plan, project);
+function renderMap() {
+  const plan = currentPlan;
+  const width = mapCanvas.clientWidth;
+  const height = mapCanvas.clientHeight;
+  if (!plan || !width || !height || (renderedMap?.plan === plan && renderedMap.width === width && renderedMap.height === height)) return;
+
+  const coordinates = plan.route.coordinates.concat(plan.samples.map(({ lat, lon }) => [lon, lat]));
+  const viewport = fitMapViewport(coordinates, width, height);
+  const path = routePath(plan, viewport.project);
   const points = plan.samples
     .map((sample) => {
-      const point = project(sample.lat, sample.lon);
-      const kind = weatherKind(sample.weather && sample.weather.code);
-      return `<button class="map-point ${kind}" style="left:${point.x}%;top:${point.y}%" title="${formatTime(sample.eta)} ${weatherText(sample)}" data-index="${sample.index}" aria-label="${weatherLabel(kind)} forecast at mile ${sample.distanceMiles}">${weatherIcon(sample, "marker-icon")}</button>`;
+      const point = viewport.project(sample.lat, sample.lon);
+      const kind = weatherKind(sample.weather);
+      const tooltip = [formatTime(sample.eta), weatherText(sample), forecastSourceText(sample.weather)].filter(Boolean).join(" · ");
+      return `<button class="map-point ${kind}" style="left:${point.x}px;top:${point.y}px" title="${tooltip}" data-index="${sample.index}" aria-label="${weatherLabel(kind)} forecast at mile ${sample.distanceMiles}">${weatherIcon(sample, "marker-icon")}</button>`;
     })
     .join("");
 
+  const focused = document.activeElement;
+  const focusIndex = renderedMap?.plan === plan && mapCanvas.contains(focused) ? focused.dataset.index : undefined;
   mapCanvas.innerHTML = `
     <div class="tile-layer" aria-hidden="true">
-      ${renderTiles(bounds, zoom)}
+      ${renderTiles(viewport)}
     </div>
-    <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-      <path d="${path}" fill="none" stroke="rgba(255,255,255,0.98)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"></path>
-      <path d="${path}" fill="none" stroke="#075b62" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path>
+    <svg class="map-route" aria-hidden="true">
+      <path d="${path}" fill="none" stroke="rgba(255,255,255,0.98)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"></path>
+      <path d="${path}" fill="none" stroke="#075b62" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path>
     </svg>
     ${points}
     <a class="map-attribution" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap</a>
   `;
+  renderedMap = { plan, width, height };
+  if (focusIndex !== undefined) {
+    mapCanvas.querySelector(`[data-index="${focusIndex}"]`)?.focus({ preventScroll: true });
+  }
 }
 
 function renderList(plan) {
   forecastList.innerHTML = plan.samples
     .map((sample) => {
       const weather = sample.weather;
-      const details = weather
-        ? `${weather.precipitationProbability}% precip · ${weather.windMph} mph wind · ${weather.visibilityMiles} mi visibility`
-        : sample.weatherError || "Weather unavailable";
+      const details = weather ? [
+        weather.precipitationProbability == null ? "" : `${weather.precipitationProbability}% hourly precip chance`,
+        weather.windMph == null ? "" : `${weather.windMph} mph wind`,
+        weather.visibilityMiles == null ? "" : `${weather.visibilityMiles} mi visibility`
+      ].filter(Boolean).join(" · ") : "";
+      const source = forecastSourceText(weather);
 
       return `
         <article class="forecast-card">
@@ -315,9 +280,10 @@ function renderList(plan) {
               <span>${riskLabel(riskClass(sample))} risk</span>
             </div>
             <div class="meta-row">
-              <span>${details}</span>
+              <span>${details || (weather ? "No additional forecast details" : "")}</span>
               <span>${sample.speedMph} mph</span>
             </div>
+            ${source ? `<div class="meta-row">${source}</div>` : ""}
           </div>
         </article>
       `;
@@ -347,7 +313,7 @@ function renderPlan(plan) {
   document.querySelector("#distance").textContent = plan.route.distanceMiles;
   document.querySelector("#duration").textContent = formatDuration(plan.route.durationMinutes);
   document.querySelector("#risk").textContent = riskLabel(plan.summary.worstRisk);
-  renderMap(plan);
+  renderMap();
   renderList(plan);
   renderWarnings(plan);
 }
@@ -356,6 +322,22 @@ function reopenPlanner() {
   appShell.classList.remove("trip-planned");
   editTrip.classList.add("hidden");
   document.querySelector("#from").focus();
+}
+
+function reverseRoute() {
+  const from = fromPicker.getValue();
+  fromPicker.setValue(...toPicker.getValue());
+  toPicker.setValue(...from);
+  if (!appShell.classList.contains("trip-planned")) return;
+
+  setDepartureMinimum();
+  if (!departureInput.validity.valid) {
+    reopenPlanner();
+    departureInput.focus();
+    departureInput.reportValidity();
+    return;
+  }
+  form.requestSubmit();
 }
 
 function switchView(view) {
@@ -370,9 +352,9 @@ function switchView(view) {
 
 async function submitTrip(event) {
   event.preventDefault();
+  if (planTripButton.disabled) return;
   setDepartureMinimum();
   const data = Object.fromEntries(new FormData(form).entries());
-  const departureInput = document.querySelector("#departureTime");
   const departureDate = localDateFromInput(data.departureTime);
   const minimumDate = localDateFromInput(departureInput.min);
   if (!departureDate || !minimumDate || departureDate < minimumDate) {
@@ -383,9 +365,24 @@ async function submitTrip(event) {
   departureInput.setCustomValidity("");
   data.departureTime = departureDate.toISOString();
   setStatus("Planning", "loading");
-  form.querySelector("button").disabled = true;
+  planTripButton.disabled = true;
+  reverseTrip.disabled = true;
+  editTrip.disabled = true;
 
   try {
+    const catalog = await loadCityCatalog();
+    const from = fromPicker.resolve(catalog);
+    const to = from && toPicker.resolve(catalog);
+    if (!from || !to) {
+      setStatus("Ready");
+      return;
+    }
+    data.from = from.name;
+    data.to = to.name;
+    data.fromCityId = from.id;
+    data.toCityId = to.id;
+    fromPicker.close();
+    toPicker.close();
     const response = await fetch("/api/plan", {
       method: "POST",
       headers: {
@@ -406,13 +403,16 @@ async function submitTrip(event) {
     renderPlan(payload);
     setStatus("Ready");
   } catch (error) {
+    if (appShell.classList.contains("trip-planned")) reopenPlanner();
     setStatus("Error", "error");
     warnings.classList.remove("hidden");
     warnings.textContent = error.message;
     emptyState.classList.add("hidden");
     results.classList.remove("hidden");
   } finally {
-    form.querySelector("button").disabled = false;
+    planTripButton.disabled = false;
+    reverseTrip.disabled = false;
+    editTrip.disabled = false;
   }
 }
 
@@ -424,9 +424,11 @@ form.addEventListener("submit", submitTrip);
 document.querySelector("#departureTime").addEventListener("input", clearDepartureError);
 document.querySelector("#departureTime").addEventListener("change", clearDepartureError);
 editTrip.addEventListener("click", reopenPlanner);
+reverseTrip.addEventListener("click", reverseRoute);
 mapTab.addEventListener("click", () => switchView("map"));
 listTab.addEventListener("click", () => switchView("list"));
+new ResizeObserver(renderMap).observe(mapCanvas);
 
-setDefaultCities();
+loadCityCatalog().catch(() => {});
 setDefaultDeparture();
 setInterval(setDepartureMinimum, 60000);

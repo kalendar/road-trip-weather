@@ -16,20 +16,29 @@
           </div>
           <div class="planner-actions">
             <div class="status-pill" id="statusPill">Ready</div>
+            <button id="reverseTrip" class="secondary-action icon-action" type="button" aria-label="Reverse route" title="Reverse route">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m16 3 4 4-4 4M20 7H4m4 14-4-4 4-4m-4 4h16"></path>
+              </svg>
+            </button>
             <button id="editTrip" class="secondary-action hidden" type="button">Edit</button>
           </div>
         </div>
 
         <form id="tripForm" class="trip-form">
-          <label>
-            <span>From</span>
-            <input id="from" name="from" autocomplete="address-level2" value="Hurricane, WV" required>
-          </label>
+          <div class="city-field">
+            <label for="from">From</label>
+            <input id="from" name="from" role="combobox" aria-autocomplete="list" aria-controls="from-options" aria-expanded="false" autocomplete="off" value="Hurricane, WV" required>
+            <ul id="from-options" class="city-options" role="listbox" aria-label="Departure cities" hidden></ul>
+            <span class="city-status" role="status"></span>
+          </div>
 
-          <label>
-            <span>To</span>
-            <input id="to" name="to" autocomplete="address-level2" value="Columbus, OH" required>
-          </label>
+          <div class="city-field">
+            <label for="to">To</label>
+            <input id="to" name="to" role="combobox" aria-autocomplete="list" aria-controls="to-options" aria-expanded="false" autocomplete="off" value="Columbus, OH" required>
+            <ul id="to-options" class="city-options" role="listbox" aria-label="Destination cities" hidden></ul>
+            <span class="city-status" role="status"></span>
+          </div>
 
           <label>
             <span>Leave</span>
@@ -86,6 +95,9 @@
       </section>
     </main>
 
+    <script src="/cities.js"></script>
+    <script src="/city-picker.js"></script>
+    <script src="/map-viewport.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

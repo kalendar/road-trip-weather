@@ -38,11 +38,11 @@ const tool = {
     properties: {
       from: {
         type: "string",
-        description: "Departure city, such as Boston, MA."
+        description: "Departure city and state in the lower 48 or D.C., such as Boston, MA."
       },
       to: {
         type: "string",
-        description: "Destination city, such as Portland, ME."
+        description: "Destination city and state in the lower 48 or D.C., such as Portland, ME."
       },
       departureTime: {
         type: "string",

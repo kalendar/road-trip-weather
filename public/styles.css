@@ -148,6 +148,56 @@ input:focus {
   box-shadow: 0 0 0 3px rgba(15, 123, 131, 0.14);
 }
 
+.city-field {
+  position: relative;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.city-options {
+  position: absolute;
+  z-index: 2;
+  inset: 100% 0 auto;
+  max-height: min(250px, 45vh);
+  margin: 4px 0 0;
+  padding: 4px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+.city-options li {
+  display: grid;
+  align-content: center;
+  min-height: 44px;
+  padding: 8px;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.city-options li:hover,
+.city-options li[aria-selected="true"] {
+  background: #edf6f4;
+  color: var(--accent-strong);
+}
+
+.city-options small,
+.city-status {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.city-status:empty {
+  position: absolute;
+}
+
 button {
   min-height: 48px;
   border: 0;
@@ -179,6 +229,15 @@ button:disabled {
 
 .secondary-action:hover {
   background: #edf6f4;
+}
+
+.icon-action {
+  display: grid;
+  place-items: center;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
 }
 
 .results-panel {
@@ -303,16 +362,16 @@ button:disabled {
 
 .map-tile {
   position: absolute;
-  object-fit: fill;
   user-select: none;
 }
 
-.map-canvas svg {
+.map-route {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   z-index: 2;
+  pointer-events: none;
   filter: drop-shadow(0 2px 2px rgba(24, 33, 31, 0.28));
 }
 
@@ -433,6 +492,11 @@ button:disabled {
 .weather-icon.partly-cloudy {
   --icon-color: var(--sun);
   --cloud-color: #f8fbfc;
+}
+
+.weather-icon.clear-night,
+.weather-icon.partly-cloudy-night {
+  --icon-color: #445a81;
 }
 
 .weather-icon.cloudy {

@@ -1,4 +1,4 @@
-const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
+const { resolveCity } = require("./city-catalog");
 const OSRM_URL = "https://router.project-osrm.org/route/v1/driving";
 const OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast";
 const USER_AGENT = "BetterDriveWeather/0.1 (local road trip weather planner)";
@@ -7,6 +7,10 @@ const MAX_WEATHER_POINTS = 72;
 const SPEED_LIMIT_OFFSET_MPH = 7;
 const DEFAULT_INTERVAL_MINUTES = 15;
 const FETCH_TIMEOUT_MS = 10000;
+const QUARTER_HOUR_SECONDS = 900;
+const HOUR_SECONDS = 3600;
+const FORECAST_DAYS = 16;
+const FORECAST_FIELDS = ["weather_code", "temperature_2m", "wind_speed_10m", "visibility"];
 
 const weatherCodes = {
   0: "Clear",
@@ -38,13 +42,6 @@ const weatherCodes = {
   96: "Thunderstorms with hail",
   99: "Thunderstorms with hail"
 };
-
-function required(value, label) {
-  if (!value || String(value).trim() === "") {
-    throw new Error(`${label} is required.`);
-  }
-  return String(value).trim();
-}
 
 function parseDeparture(value) {
   if (!value) {
@@ -104,32 +101,6 @@ async function fetchJson(url, options = {}) {
   } catch (error) {
     throw new Error(`${url.hostname} returned a non-JSON response.`);
   }
-}
-
-async function geocodeCity(query) {
-  const url = new URL(NOMINATIM_URL);
-  url.searchParams.set("format", "jsonv2");
-  url.searchParams.set("limit", "1");
-  url.searchParams.set("addressdetails", "1");
-  url.searchParams.set("q", query);
-
-  const results = await fetchJson(url);
-  if (!Array.isArray(results) || results.length === 0) {
-    throw new Error(`Could not find coordinates for "${query}".`);
-  }
-
-  const result = results[0];
-  const address = result.address || {};
-  const compactName = [address.city || address.town || address.village || result.name, address.state, address.country]
-    .filter(Boolean)
-    .join(", ");
-
-  return {
-    query,
-    name: compactName || result.display_name || query,
-    lat: Number(result.lat),
-    lon: Number(result.lon)
-  };
 }
 
 function buildFallbackRoute(from, to) {
@@ -273,83 +244,97 @@ function sampleRoute(route, departure, intervalMinutes) {
   return samples;
 }
 
-function nearestHourlyIndex(times, targetDate) {
-  let bestIndex = 0;
-  let bestDelta = Infinity;
-  for (let index = 0; index < times.length; index += 1) {
-    const time = new Date(`${times[index]}Z`);
-    const delta = Math.abs(time.getTime() - targetDate.getTime());
-    if (delta < bestDelta) {
-      bestDelta = delta;
-      bestIndex = index;
-    }
-  }
-  return bestIndex;
-}
-
 function riskFromWeather(code, windMph, precipitationProbability, visibilityMeters) {
-  if ([65, 67, 75, 82, 86, 95, 96, 99].includes(code) || windMph >= 35 || visibilityMeters < 1000) {
+  if ([65, 67, 75, 82, 86, 95, 96, 99].includes(code) || windMph >= 35 || (visibilityMeters !== null && visibilityMeters < 1000)) {
     return "high";
   }
   if ([45, 48, 55, 57, 63, 66, 73, 80, 81, 85].includes(code) || windMph >= 25 || precipitationProbability >= 50) {
     return "moderate";
   }
-  return "low";
+  return [code, windMph, precipitationProbability, visibilityMeters].includes(null) ? "unknown" : "low";
 }
 
-function forecastUrlForSamples(samples) {
+function forecastHorizon() {
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  return today.getTime() / 1000 + FORECAST_DAYS * 24 * HOUR_SECONDS;
+}
+
+function forecastUrlForSamples(samples, horizon) {
   const url = new URL(OPEN_METEO_URL);
   url.searchParams.set("latitude", samples.map((sample) => sample.lat).join(","));
   url.searchParams.set("longitude", samples.map((sample) => sample.lon).join(","));
-  url.searchParams.set("hourly", "temperature_2m,precipitation_probability,weather_code,wind_speed_10m,visibility");
+  url.searchParams.set("minutely_15", [...FORECAST_FIELDS, "is_day"].join(","));
+  url.searchParams.set("hourly", [...FORECAST_FIELDS, "is_day", "precipitation_probability"].join(","));
   url.searchParams.set("temperature_unit", "fahrenheit");
   url.searchParams.set("wind_speed_unit", "mph");
   url.searchParams.set("timezone", "GMT");
-  url.searchParams.set("forecast_days", "16");
+  url.searchParams.set("timeformat", "unixtime");
+
+  const first = Date.parse(samples[0].eta) / 1000;
+  const last = Date.parse(samples[samples.length - 1].eta) / 1000;
+  for (const [suffix, step] of [["hour", HOUR_SECONDS], ["minutely_15", QUARTER_HOUR_SECONDS]]) {
+    const start = Math.floor(first / step) * step;
+    const end = Math.min(Math.ceil(last / step) * step, horizon - step);
+    url.searchParams.set(`start_${suffix}`, new Date(start * 1000).toISOString().slice(0, 16));
+    url.searchParams.set(`end_${suffix}`, new Date(end * 1000).toISOString().slice(0, 16));
+  }
   return url;
 }
 
+function forecastValue(series, field, index) {
+  const value = series?.[field]?.[index];
+  return Number.isFinite(value) ? value : null;
+}
+
+function forecastAt(series, target, step) {
+  const forecastTime = Math.round(target / step) * step;
+  const index = series?.time?.indexOf(forecastTime) ?? -1;
+  if (index < 0 || !FORECAST_FIELDS.some((field) => forecastValue(series, field, index) !== null)) {
+    return null;
+  }
+  return { series, index, forecastTime, step, code: forecastValue(series, "weather_code", index) };
+}
+
 function weatherFromForecastData(sample, data) {
-  const hourly = data.hourly || {};
-  if (!Array.isArray(hourly.time) || hourly.time.length === 0) {
-    throw new Error("Weather forecast did not include hourly data.");
+  const target = Date.parse(sample.eta) / 1000;
+  const quarter = forecastAt(data?.minutely_15, target, QUARTER_HOUR_SECONDS);
+  const hour = forecastAt(data?.hourly, target, HOUR_SECONDS);
+  const forecast = quarter?.code != null ? quarter : hour?.code != null ? hour : quarter || hour;
+  if (!forecast) {
+    return { ...sample, weather: null, weatherError: "No forecast available for this time and location." };
   }
 
-  const weatherIndex = nearestHourlyIndex(hourly.time, new Date(sample.eta));
-  const forecastDate = new Date(`${hourly.time[weatherIndex]}Z`);
-  const forecastDeltaMinutes = Math.abs(forecastDate.getTime() - new Date(sample.eta).getTime()) / 60000;
-  if (forecastDeltaMinutes > 120) {
-    throw new Error("Requested pass-through time is outside the available hourly forecast window.");
-  }
-
-  const code = hourly.weather_code[weatherIndex];
-  const windMph = hourly.wind_speed_10m[weatherIndex];
-  const precipitationProbability = hourly.precipitation_probability[weatherIndex] ?? 0;
-  const visibilityMeters = hourly.visibility[weatherIndex] ?? 10000;
+  const { series, index, forecastTime, step, code } = forecast;
+  const temperature = forecastValue(series, "temperature_2m", index);
+  const windMph = forecastValue(series, "wind_speed_10m", index);
+  const visibilityMeters = forecastValue(series, "visibility", index);
+  const daylight = forecastValue(series, "is_day", index);
+  // The probability at an hour boundary describes the hour ending at that boundary.
+  const probabilityTime = Math.ceil(target / HOUR_SECONDS) * HOUR_SECONDS;
+  const probabilityIndex = data.hourly?.time?.indexOf(probabilityTime) ?? -1;
+  const precipitationProbability = forecastValue(data.hourly, "precipitation_probability", probabilityIndex);
 
   return {
-    forecastTime: forecastDate.toISOString(),
-    summary: weatherCodes[code] || "Unknown",
-    code,
-    temperatureF: round(hourly.temperature_2m[weatherIndex], 0),
-    precipitationProbability,
-    windMph: round(windMph, 0),
-    visibilityMiles: round(visibilityMeters / METERS_PER_MILE, 1),
-    risk: riskFromWeather(code, windMph, precipitationProbability, visibilityMeters)
+    ...sample,
+    weather: {
+      forecastTime: new Date(forecastTime * 1000).toISOString(),
+      forecastIntervalMinutes: step / 60,
+      summary: weatherCodes[code] || "Unknown",
+      code,
+      isDay: daylight === null ? null : daylight === 1,
+      temperatureF: temperature === null ? null : round(temperature, 0),
+      precipitationProbability,
+      precipitationProbabilityEndTime: precipitationProbability === null ? null : new Date(probabilityTime * 1000).toISOString(),
+      windMph: windMph === null ? null : round(windMph, 0),
+      visibilityMiles: visibilityMeters === null ? null : round(visibilityMeters / METERS_PER_MILE, 1),
+      risk: riskFromWeather(code in weatherCodes ? code : null, windMph, precipitationProbability, visibilityMeters)
+    }
   };
 }
 
-async function forecastForSample(sample) {
-  const data = await fetchJson(forecastUrlForSamples([sample]));
-  return weatherFromForecastData(sample, Array.isArray(data) ? data[0] : data);
-}
-
-async function forecastsForSamples(samples) {
-  if (samples.length === 0) {
-    return [];
-  }
-
-  const data = await fetchJson(forecastUrlForSamples(samples), { timeoutMs: 15000 });
+async function forecastsForSamples(samples, horizon) {
+  const data = await fetchJson(forecastUrlForSamples(samples, horizon), { timeoutMs: 15000 });
   const forecasts = Array.isArray(data) ? data : [data];
   if (forecasts.length !== samples.length) {
     throw new Error("Weather forecast count did not match route sample count.");
@@ -363,41 +348,42 @@ async function attachWeather(samples, warnings) {
     warnings.push(`Weather was fetched for the first ${MAX_WEATHER_POINTS} route points to stay within public API limits.`);
   }
 
+  const horizon = forecastHorizon();
   const limitedSamples = samples.slice(0, MAX_WEATHER_POINTS);
-  try {
-    const forecasts = await forecastsForSamples(limitedSamples);
-    return limitedSamples.map((sample, index) => ({
-      ...sample,
-      weather: forecasts[index]
-    })).concat(samples.slice(MAX_WEATHER_POINTS));
-  } catch (error) {
-    warnings.push(`Batched weather lookup failed: ${error.message}`);
+  const eligible = limitedSamples.filter((sample) => Date.parse(sample.eta) / 1000 < horizon);
+  let enriched = [];
+  if (eligible.length > 0) {
+    try {
+      enriched = await forecastsForSamples(eligible, horizon);
+    } catch (error) {
+      warnings.push(`Batched weather lookup failed: ${error.message}`);
+      enriched = await Promise.all(eligible.map(async (sample) => {
+        try {
+          const [result] = await forecastsForSamples([sample], horizon);
+          return result;
+        } catch (error) {
+          warnings.push(`Weather lookup failed near mile ${sample.distanceMiles}: ${error.message}`);
+          return { ...sample, weather: null, weatherError: error.message };
+        }
+      }));
+    }
   }
 
-  const enriched = await Promise.all(limitedSamples.map(async (sample) => {
-    try {
-      return {
-        ...sample,
-        weather: await forecastForSample(sample)
-      };
-    } catch (error) {
-      warnings.push(`Weather lookup failed near mile ${sample.distanceMiles}: ${error.message}`);
-      return {
-        ...sample,
-        weather: null,
-        weatherError: error.message
-      };
-    }
-  }));
-
-  return enriched.concat(samples.slice(MAX_WEATHER_POINTS));
+  return enriched.concat(
+    limitedSamples.slice(eligible.length).map((sample) => ({
+      ...sample,
+      weather: null,
+      weatherError: "Outside the available forecast window."
+    })),
+    samples.slice(MAX_WEATHER_POINTS)
+  );
 }
 
 function summarize(samples) {
   const counts = samples.reduce(
     (accumulator, sample) => {
       const risk = sample.weather && sample.weather.risk;
-      if (risk) {
+      if (risk && risk !== "unknown") {
         accumulator[risk] += 1;
       }
       return accumulator;
@@ -405,7 +391,7 @@ function summarize(samples) {
     { low: 0, moderate: 0, high: 0 }
   );
 
-  const worstRisk = counts.high > 0 ? "high" : counts.moderate > 0 ? "moderate" : "low";
+  const worstRisk = counts.high > 0 ? "high" : counts.moderate > 0 ? "moderate" : counts.low === samples.length ? "low" : "unknown";
   return {
     worstRisk,
     riskCounts: counts
@@ -426,12 +412,11 @@ function downsampleCoordinates(coordinates, limit = 420) {
 }
 
 async function planTrip(input = {}) {
-  const fromQuery = required(input.from || input.departureCity, "Departure city");
-  const toQuery = required(input.to || input.destinationCity, "Destination city");
+  const from = resolveCity(input.from || input.departureCity, input.fromCityId, "Departure city");
+  const to = resolveCity(input.to || input.destinationCity, input.toCityId, "Destination city");
   const departure = parseDeparture(input.departureTime || input.leaveAt);
   const intervalMinutes = Math.max(15, Math.min(120, Number(input.intervalMinutes || DEFAULT_INTERVAL_MINUTES)));
 
-  const [from, to] = await Promise.all([geocodeCity(fromQuery), geocodeCity(toQuery)]);
   const route = await routeBetween(from, to);
   const warnings = [...route.warnings];
   const samples = sampleRoute(route, departure, intervalMinutes);
