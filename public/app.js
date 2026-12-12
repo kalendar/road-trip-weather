@@ -1,5 +1,6 @@
 const form = document.querySelector("#tripForm");
-const statusPill = document.querySelector("#statusPill");
+const planningStatus = document.querySelector("#planningStatus");
+const planningError = document.querySelector("#planningError");
 const emptyState = document.querySelector("#emptyState");
 const results = document.querySelector("#results");
 const mapTab = document.querySelector("#mapTab");
@@ -64,9 +65,11 @@ function setDefaultDeparture() {
   document.querySelector("#departureTime").value = datetimeLocalValue(nextHalfHourOrHour());
 }
 
-function setStatus(text, state = "") {
-  statusPill.textContent = text;
-  statusPill.className = `status-pill ${state}`.trim();
+function setPlanning(isPlanning) {
+  planningStatus.textContent = isPlanning ? "Planning\u2026" : "";
+  planTripButton.disabled = isPlanning;
+  reverseTrip.disabled = isPlanning;
+  editTrip.disabled = isPlanning;
 }
 
 function formatTime(isoString) {
@@ -325,6 +328,7 @@ function reopenPlanner() {
 }
 
 function reverseRoute() {
+  planningError.textContent = "";
   const from = fromPicker.getValue();
   fromPicker.setValue(...toPicker.getValue());
   toPicker.setValue(...from);
@@ -350,9 +354,39 @@ function switchView(view) {
   listView.classList.toggle("hidden", isMap);
 }
 
+async function requestPlan(data) {
+  let response;
+  let responseText;
+  try {
+    response = await fetch("/api/plan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data)
+    });
+    responseText = await response.text();
+  } catch {
+    throw new Error("Could not connect to the trip planner. Check your connection and try again.");
+  }
+
+  let payload;
+  try {
+    payload = JSON.parse(responseText);
+  } catch {
+    const reason = response.status === 504 ? "The trip planner timed out" : "The trip planner returned an unexpected response";
+    throw new Error(`${reason} (HTTP ${response.status}). Try again in a moment.`);
+  }
+  if (typeof payload?.error === "string" && payload.error.trim()) throw new Error(payload.error);
+  if (!response.ok) throw new Error(`The trip planner could not complete the request (HTTP ${response.status}). Try again in a moment.`);
+  if (!payload?.route || !Array.isArray(payload.samples)) {
+    throw new Error("The trip planner did not return a route. Try again in a moment.");
+  }
+  return payload;
+}
+
 async function submitTrip(event) {
   event.preventDefault();
   if (planTripButton.disabled) return;
+  planningError.textContent = "";
   setDepartureMinimum();
   const data = Object.fromEntries(new FormData(form).entries());
   const departureDate = localDateFromInput(data.departureTime);
@@ -364,55 +398,25 @@ async function submitTrip(event) {
   }
   departureInput.setCustomValidity("");
   data.departureTime = departureDate.toISOString();
-  setStatus("Planning", "loading");
-  planTripButton.disabled = true;
-  reverseTrip.disabled = true;
-  editTrip.disabled = true;
+  setPlanning(true);
 
   try {
     const catalog = await loadCityCatalog();
     const from = fromPicker.resolve(catalog);
     const to = from && toPicker.resolve(catalog);
-    if (!from || !to) {
-      setStatus("Ready");
-      return;
-    }
+    if (!from || !to) return;
     data.from = from.name;
     data.to = to.name;
     data.fromCityId = from.id;
     data.toCityId = to.id;
     fromPicker.close();
     toPicker.close();
-    const response = await fetch("/api/plan", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify(data)
-    });
-    const responseText = await response.text();
-    let payload;
-    try {
-      payload = responseText ? JSON.parse(responseText) : {};
-    } catch (error) {
-      throw new Error(`Planning service returned ${response.status} ${response.statusText || "error"} instead of JSON.`);
-    }
-    if (!response.ok || payload.error) {
-      throw new Error(payload.error || "Planning failed.");
-    }
-    renderPlan(payload);
-    setStatus("Ready");
+    renderPlan(await requestPlan(data));
   } catch (error) {
     if (appShell.classList.contains("trip-planned")) reopenPlanner();
-    setStatus("Error", "error");
-    warnings.classList.remove("hidden");
-    warnings.textContent = error.message;
-    emptyState.classList.add("hidden");
-    results.classList.remove("hidden");
+    planningError.textContent = error.message;
   } finally {
-    planTripButton.disabled = false;
-    reverseTrip.disabled = false;
-    editTrip.disabled = false;
+    setPlanning(false);
   }
 }
 

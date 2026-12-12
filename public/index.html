@@ -10,12 +10,11 @@
     <main class="app-shell">
       <section class="planner-panel" aria-labelledby="app-title">
         <div class="title-row">
-          <div>
+          <div class="planner-heading">
             <p class="eyebrow">Road trip forecast</p>
             <h1 id="app-title">Road Trip Weather</h1>
           </div>
           <div class="planner-actions">
-            <div class="status-pill" id="statusPill">Ready</div>
             <button id="reverseTrip" class="secondary-action icon-action" type="button" aria-label="Reverse route" title="Reverse route">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="m16 3 4 4-4 4M20 7H4m4 14-4-4 4-4m-4 4h16"></path>
@@ -24,6 +23,8 @@
             <button id="editTrip" class="secondary-action hidden" type="button">Edit</button>
           </div>
         </div>
+        <div id="planningStatus" class="planner-message" role="status"></div>
+        <div id="planningError" class="planner-message planner-error" role="alert"></div>
 
         <form id="tripForm" class="trip-form">
           <div class="city-field">
