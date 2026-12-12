@@ -1,6 +1,6 @@
 # Road Trip Weather
 
-A mobile-first road trip weather planner. Users enter a departure city, destination city, and leave time; the app estimates the driving route, samples predicted positions every 15 minutes, and matches each point to the closest 15-minute forecast, with hourly conditions as a fallback.
+A mobile-first road trip weather planner. Users enter a departure city, destination city, and leave time; the app estimates the driving route, samples predicted positions every 30 minutes plus the destination, and matches each point to the closest 15-minute forecast, with hourly conditions as a fallback.
 
 ## Live app
 
@@ -63,6 +63,6 @@ Input:
   "from": "Boston, MA",
   "to": "Portland, ME",
   "departureTime": "2026-07-05T08:00:00",
-  "intervalMinutes": 15
+  "intervalMinutes": 30
 }
 ```

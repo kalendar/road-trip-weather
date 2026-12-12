@@ -44,7 +44,7 @@ function series(params, suffix, step, values) {
   ])) };
 }
 
-test("matches each location to a 15-minute forecast and the correct precipitation hour across midnight", async (t) => {
+test("keeps 15-minute forecasts and the correct precipitation hour when sampling is explicitly set to 15 minutes", async (t) => {
   const departure = departureAt(23, 45);
   const midnight = Date.parse(departure) / 1000 + 900;
   mockProviders(t, (params, lon, index) => {
@@ -62,7 +62,7 @@ test("matches each location to a 15-minute forecast and the correct precipitatio
       })
     };
   });
-  const plan = await planTrip({ ...trip, departureTime: departure });
+  const plan = await planTrip({ ...trip, departureTime: departure, intervalMinutes: 15 });
   assert.equal(plan.route.provider, "osrm");
   assert.equal(plan.from.id, trip.fromCityId);
   assert.equal(plan.to.id, trip.toCityId);
@@ -77,6 +77,20 @@ test("matches each location to a 15-minute forecast and the correct precipitatio
   assert.equal(plan.samples[0].weather.windMph, 0);
   assert.equal(plan.samples[1].weather.code, 71);
   assert.equal(plan.samples[1].weather.forecastTime, new Date(midnight * 1000).toISOString());
+});
+
+test("defaults to 30-minute checkpoints and includes a destination between intervals", async (t) => {
+  mockProviders(t, (params) => ({
+    minutely_15: series(params, "minutely_15", 900, { temperature_2m: 32, weather_code: 0 }),
+    hourly: series(params, "hour", 3600, { precipitation_probability: 0 })
+  }));
+  const departure = departureAt(12, 0);
+  const plan = await planTrip({ ...trip, departureTime: departure });
+  assert.equal(plan.intervalMinutes, 30);
+  assert.deepEqual(plan.samples.map((sample) => sample.elapsedMinutes), [0, 30, plan.route.durationMinutes]);
+  assert.equal(Date.parse(plan.samples[1].eta) - Date.parse(departure), 30 * 60000);
+  assert.equal(plan.samples.at(-1).lon, -82.98518);
+  assert.ok(plan.samples.every((sample) => sample.weather.forecastIntervalMinutes === 15));
 });
 
 test("falls back to hourly conditions without inventing missing metrics or marking a missing forecast low risk", async (t) => {

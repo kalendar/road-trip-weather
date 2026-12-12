@@ -32,7 +32,7 @@ function error(id, code, message) {
 
 const tool = {
   name: "plan_weather_road_trip",
-  description: "Plan a driving route and return weather forecasts at predicted 15-minute positions along the trip.",
+  description: "Plan a driving route and return weather forecasts at predicted positions along the trip, every 30 minutes by default.",
   inputSchema: {
     type: "object",
     properties: {
@@ -50,7 +50,7 @@ const tool = {
       },
       intervalMinutes: {
         type: "number",
-        description: "Sampling interval in minutes. Defaults to 15."
+        description: "Sampling interval in minutes. Defaults to 30."
       }
     },
     required: ["from", "to", "departureTime"]
