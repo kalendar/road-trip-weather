@@ -4,6 +4,13 @@
       .replace(/[.'\u2019]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
   }
 
+  function unitVector(lat, lon) {
+    const latitude = lat * Math.PI / 180;
+    const longitude = lon * Math.PI / 180;
+    const cosLat = Math.cos(latitude);
+    return [cosLat * Math.cos(longitude), cosLat * Math.sin(longitude), Math.sin(latitude)];
+  }
+
   function createCityCatalog(rows) {
     const cities = rows.map(([id, city, state, lat, lon, area, display]) => ({
       id, city, state, lat, lon, area,
@@ -12,6 +19,7 @@
       labelKey: normalize(display || city)
     }));
     const byId = new Map(cities.map((city) => [city.id, city]));
+    let vectors;
     const states = new Set(cities.map((city) => city.state.toLowerCase()));
     const labelCounts = new Map();
     for (const { name } of cities) labelCounts.set(name, (labelCounts.get(name) || 0) + 1);
@@ -54,7 +62,24 @@
         (!state || city.state.toLowerCase() === state));
     }
 
-    return { suggest, exact, byId };
+    function nearest(lat, lon) {
+      const [x, y, z] = unitVector(lat, lon);
+      vectors ??= cities.map((city) => unitVector(city.lat, city.lon));
+      let best = -Infinity;
+      let index = -1;
+      // A larger dot product means a shorter great-circle distance.
+      for (let i = 0; i < vectors.length; i += 1) {
+        const [a, b, c] = vectors[i];
+        const score = x * a + y * b + z * c;
+        if (score > best) {
+          best = score;
+          index = i;
+        }
+      }
+      return cities[index] ?? null;
+    }
+
+    return { suggest, exact, nearest, byId };
   }
 
   if (typeof module === "object" && module.exports) module.exports = { createCityCatalog };

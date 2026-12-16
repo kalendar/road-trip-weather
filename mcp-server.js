@@ -51,6 +51,18 @@ const tool = {
       intervalMinutes: {
         type: "number",
         description: "Sampling interval in minutes. Defaults to 30."
+      },
+      onwardLegs: {
+        type: "array",
+        description: "Optional legs in driving order. Each leaves the previous destination.",
+        items: {
+          type: "object",
+          properties: {
+            to: { type: "string", description: "Destination city and state." },
+            departureTime: { type: "string", description: "Local departure at the previous destination, YYYY-MM-DDTHH:mm with no UTC offset." }
+          },
+          required: ["to", "departureTime"]
+        }
       }
     },
     required: ["from", "to", "departureTime"]

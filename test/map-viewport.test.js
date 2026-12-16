@@ -39,3 +39,38 @@ test("centers a single location at a finite zoom", () => {
   close(point.x, 160);
   close(point.y, 320);
 });
+
+test("zooming scales both axes around the center and can return to the fitted route", () => {
+  const [lon, lat] = route[0];
+  const width = 345;
+  const height = 600;
+  const fit = fitMapViewport(route, width, height);
+  const zoomed = fitMapViewport(route, width, height, { scale: fit.scale * 2 });
+  const point = fit.project(lat, lon);
+  const larger = zoomed.project(lat, lon);
+  close(larger.x - width / 2, 2 * (point.x - width / 2));
+  close(larger.y - height / 2, 2 * (point.y - height / 2));
+  const restored = fitMapViewport(route, width, height, { scale: zoomed.scale / 2 });
+  assert.deepEqual(restored.project(lat, lon), point);
+
+  const closeUp = fitMapViewport(route, width, height, { scale: 1e6 });
+  assert.equal(closeUp.zoom, 16);
+  assert.equal(closeUp.canZoomIn, false);
+  assert.equal(fitMapViewport(route, width, height, { scale: 0 }).canZoomOut, false);
+});
+
+test("panning shifts route points and tile positions by the same pixel offset", () => {
+  const fit = fitMapViewport(route, 345, 600, { scale: 2 });
+  const [x, y] = fit.center;
+  const moved = fitMapViewport(route, 345, 600, {
+    scale: fit.scale,
+    center: [x - 32 / fit.worldPixels, y + 18 / fit.worldPixels]
+  });
+  const [lon, lat] = route[0];
+  close(moved.project(lat, lon).x - fit.project(lat, lon).x, 32);
+  close(moved.project(lat, lon).y - fit.project(lat, lon).y, -18);
+  const tile = fit.tiles.find(({ x, y }) => moved.tiles.some((other) => other.x === x && other.y === y));
+  const movedTile = moved.tiles.find(({ x, y }) => x === tile.x && y === tile.y);
+  close(movedTile.left - tile.left, 32);
+  close(movedTile.top - tile.top, -18);
+});

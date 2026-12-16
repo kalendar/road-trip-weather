@@ -56,3 +56,4 @@ if (new Set(cities.map(({ row }) => row[2])).size !== states.size || cities.leng
 
 writeFileSync(join(__dirname, "../public/census-cities.json"), `[\n${cities.map(({ row }) => JSON.stringify(row)).join(",\n")}\n]\n`);
 console.log(`Wrote ${cities.length} Census places.`);
+require("./build-city-time-zones");

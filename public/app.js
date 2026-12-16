@@ -8,6 +8,11 @@ const listTab = document.querySelector("#listTab");
 const mapView = document.querySelector("#mapView");
 const listView = document.querySelector("#listView");
 const mapCanvas = document.querySelector("#mapCanvas");
+const mapScene = document.querySelector("#mapScene");
+const mapLayers = document.querySelector("#mapLayers");
+const zoomIn = document.querySelector("#zoomIn");
+const zoomOut = document.querySelector("#zoomOut");
+const fitRoute = document.querySelector("#fitRoute");
 const forecastList = document.querySelector("#forecastList");
 const warnings = document.querySelector("#warnings");
 const appShell = document.querySelector(".app-shell");
@@ -15,11 +20,23 @@ const editTrip = document.querySelector("#editTrip");
 const reverseTrip = document.querySelector("#reverseTrip");
 const planTripButton = form.querySelector('[type="submit"]');
 const departureInput = document.querySelector("#departureTime");
+const toInput = document.querySelector("#to");
 const fromPicker = createCityPicker(document.querySelector("#from"));
-const toPicker = createCityPicker(document.querySelector("#to"));
+const toPicker = createCityPicker(toInput, refreshLegFields);
+const onwardLegs = document.querySelector("#onwardLegs");
+const legTemplate = document.querySelector("#legTemplate");
+const addLeg = document.querySelector("#addLeg");
+const mapLeg = document.querySelector("#mapLeg");
+const mapLegPicker = document.querySelector("#mapLegPicker");
 
 let currentPlan = null;
 let renderedMap;
+let mapCoordinates;
+let visibleLegs;
+let mapPosition = {};
+let mapDrag;
+const legFields = [];
+let nextLegId = 0;
 
 function pad(value) {
   return String(value).padStart(2, "0");
@@ -70,15 +87,67 @@ function setPlanning(isPlanning) {
   planTripButton.disabled = isPlanning;
   reverseTrip.disabled = isPlanning;
   editTrip.disabled = isPlanning;
+  addLeg.disabled = isPlanning;
+  for (const { remove } of legFields) remove.disabled = isPlanning;
 }
 
-function formatTime(isoString) {
+function formatTime(isoString, timeZone) {
   return new Intl.DateTimeFormat(undefined, {
     weekday: "short",
     hour: "numeric",
     minute: "2-digit",
-    timeZoneName: "short"
+    timeZoneName: "short",
+    timeZone
   }).format(new Date(isoString));
+}
+
+function legDate(leg) {
+  return new Intl.DateTimeFormat(undefined, {
+    weekday: "short", month: "short", day: "numeric", timeZone: leg.departureTimeZone
+  }).format(new Date(leg.departureTime));
+}
+
+function refreshLegFields() {
+  legFields.forEach((leg, index) => {
+    const origin = index === 0 ? toInput : legFields[index - 1].destination;
+    const originName = origin.value.trim();
+    leg.fieldset.querySelector("legend").textContent = `Leg ${index + 2}`;
+    leg.fieldset.querySelector(".leg-origin").textContent = `From: ${originName || "Previous destination"}`;
+    leg.remove.setAttribute("aria-label", `Remove leg ${index + 2}`);
+  });
+  reverseTrip.classList.toggle("hidden", legFields.length > 0);
+}
+
+function addLegFields() {
+  planningError.textContent = "";
+  const fieldset = legTemplate.content.firstElementChild.cloneNode(true);
+  const destination = fieldset.querySelector('[role="combobox"]');
+  const departure = fieldset.querySelector('input[type="datetime-local"]');
+  const remove = fieldset.querySelector(".remove-leg");
+  const origin = fieldset.querySelector(".leg-origin");
+  const listbox = fieldset.querySelector('[role="listbox"]');
+  destination.id = `leg-destination-${++nextLegId}`;
+  origin.id = `${destination.id}-origin`;
+  listbox.id = `${destination.id}-options`;
+  destination.setAttribute("aria-controls", listbox.id);
+  destination.setAttribute("aria-describedby", origin.id);
+  departure.setAttribute("aria-describedby", origin.id);
+  listbox.setAttribute("aria-label", "Destination cities");
+  fieldset.querySelector(".city-field label").htmlFor = destination.id;
+  onwardLegs.append(fieldset);
+  const picker = createCityPicker(destination, refreshLegFields);
+  const leg = { fieldset, destination, departure, remove, picker };
+  legFields.push(leg);
+  refreshLegFields();
+  destination.focus();
+  remove.addEventListener("click", () => {
+    const index = legFields.indexOf(leg);
+    legFields.splice(index, 1);
+    fieldset.remove();
+    planningError.textContent = "";
+    refreshLegFields();
+    (legFields[index]?.destination || addLeg).focus();
+  });
 }
 
 function formatDuration(minutes) {
@@ -204,10 +273,10 @@ function weatherIcon(sample, extraClass = "") {
   return `<span class="weather-icon ${kind} ${extraClass}" title="${weatherLabel(kind)}">${iconForKind(kind)}<span class="sr-only">${weatherLabel(kind)}</span></span>`;
 }
 
-function forecastSourceText(weather) {
+function forecastSourceText(weather, timeZone) {
   if (!weather?.forecastTime) return "";
   const interval = weather.forecastIntervalMinutes === 60 ? "Hourly" : "15-min";
-  return `${interval} forecast · ${formatTime(weather.forecastTime)}`;
+  return `${interval} forecast · ${formatTime(weather.forecastTime, timeZone)}`;
 }
 
 function renderTiles({ tiles, zoom, tileSize }) {
@@ -225,27 +294,28 @@ function routePath(plan, project) {
     .join(" ");
 }
 
-function renderMap() {
+function renderMap(force = false) {
   const plan = currentPlan;
   const width = mapCanvas.clientWidth;
   const height = mapCanvas.clientHeight;
-  if (!plan || !width || !height || (renderedMap?.plan === plan && renderedMap.width === width && renderedMap.height === height)) return;
+  if (!plan || !width || !height || (!force && renderedMap?.plan === plan && renderedMap.width === width && renderedMap.height === height)) return;
 
-  const coordinates = plan.route.coordinates.concat(plan.samples.map(({ lat, lon }) => [lon, lat]));
-  const viewport = fitMapViewport(coordinates, width, height);
-  const path = routePath(plan, viewport.project);
-  const points = plan.samples
-    .map((sample) => {
+  const viewport = fitMapViewport(mapCoordinates, width, height, mapPosition);
+  const path = visibleLegs.map((leg) => routePath(leg, viewport.project)).join(" ");
+  const points = visibleLegs.flatMap((leg) => leg.samples.map((sample) => [leg, sample]))
+    .map(([leg, sample], index) => {
       const point = viewport.project(sample.lat, sample.lon);
+      if (point.x < 0 || point.x > width || point.y < 0 || point.y > height) return "";
       const kind = weatherKind(sample.weather);
-      const tooltip = [formatTime(sample.eta), weatherText(sample), forecastSourceText(sample.weather)].filter(Boolean).join(" · ");
-      return `<button class="map-point ${kind}" style="left:${point.x}px;top:${point.y}px" title="${tooltip}" data-index="${sample.index}" aria-label="${weatherLabel(kind)} forecast at mile ${sample.distanceMiles}">${weatherIcon(sample, "marker-icon")}</button>`;
+      const time = formatTime(sample.eta, leg.departureTimeZone);
+      const tooltip = [time, weatherText(sample), forecastSourceText(sample.weather, leg.departureTimeZone)].filter(Boolean).join(" · ");
+      return `<button class="map-point ${kind}" style="left:${point.x}px;top:${point.y}px" title="${tooltip}" data-index="${index}" aria-label="${weatherLabel(kind)} forecast at ${time}">${weatherIcon(sample, "marker-icon")}</button>`;
     })
     .join("");
 
   const focused = document.activeElement;
-  const focusIndex = renderedMap?.plan === plan && mapCanvas.contains(focused) ? focused.dataset.index : undefined;
-  mapCanvas.innerHTML = `
+  const focusIndex = renderedMap?.plan === plan && mapLayers.contains(focused) ? focused.dataset.index : undefined;
+  mapLayers.innerHTML = `
     <div class="tile-layer" aria-hidden="true">
       ${renderTiles(viewport)}
     </div>
@@ -254,16 +324,77 @@ function renderMap() {
       <path d="${path}" fill="none" stroke="#075b62" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path>
     </svg>
     ${points}
-    <a class="map-attribution" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap</a>
   `;
-  renderedMap = { plan, width, height };
+  renderedMap = { plan, width, height, viewport };
+  zoomIn.setAttribute("aria-disabled", String(!viewport.canZoomIn));
+  zoomOut.setAttribute("aria-disabled", String(!viewport.canZoomOut));
   if (focusIndex !== undefined) {
-    mapCanvas.querySelector(`[data-index="${focusIndex}"]`)?.focus({ preventScroll: true });
+    (mapLayers.querySelector(`[data-index="${focusIndex}"]`) || mapScene).focus({ preventScroll: true });
   }
 }
 
-function renderList(plan) {
-  forecastList.innerHTML = plan.samples
+function zoomMap(direction) {
+  const viewport = renderedMap?.viewport;
+  if (!viewport || !(direction > 0 ? viewport.canZoomIn : viewport.canZoomOut)) return;
+  mapPosition.scale = viewport.scale * 2 ** direction;
+  renderMap(true);
+}
+
+function resetMap() {
+  mapPosition = {};
+  renderMap(true);
+}
+
+function selectMapLeg() {
+  const legs = currentPlan.legs || [currentPlan];
+  visibleLegs = mapLeg.value === "all" ? legs : [legs[Number(mapLeg.value)]];
+  mapCoordinates = visibleLegs.flatMap((leg) => leg.route.coordinates.concat(
+    leg.samples.map(({ lat, lon }) => [lon, lat])
+  ));
+  renderedMap = undefined;
+  resetMap();
+}
+
+function panMap(dx, dy) {
+  const viewport = renderedMap?.viewport;
+  if (!viewport || (!dx && !dy)) return;
+  const [x, y] = viewport.center;
+  mapPosition.center = [x - dx / viewport.worldPixels, y - dy / viewport.worldPixels];
+  renderMap(true);
+}
+
+function handleMapKey(event) {
+  if (event.target !== mapScene || event.altKey || event.ctrlKey || event.metaKey) return;
+  switch (event.key) {
+    case "+": case "=": zoomMap(1); break;
+    case "-": zoomMap(-1); break;
+    case "Home": resetMap(); break;
+    case "ArrowLeft": panMap(64, 0); break;
+    case "ArrowRight": panMap(-64, 0); break;
+    case "ArrowUp": panMap(0, 64); break;
+    case "ArrowDown": panMap(0, -64); break;
+    default: return;
+  }
+  event.preventDefault();
+}
+
+function finishMapDrag(event) {
+  if (event.pointerId !== mapDrag?.id) return;
+  const { x, y } = mapDrag;
+  mapDrag = undefined;
+  mapLayers.style.transform = "";
+  mapScene.classList.remove("dragging");
+  if (event.type === "pointerup") panMap(event.clientX - x, event.clientY - y);
+}
+
+function renderLegForecast(list, plan, catalog) {
+  const timeZone = plan.departureTimeZone;
+  const locations = plan.samples.map((sample, index) => {
+    if (index === 0) return plan.from.name;
+    if (index === plan.samples.length - 1) return plan.to.name;
+    return catalog.nearest(sample.lat, sample.lon)?.name || "Town unavailable";
+  });
+  list.innerHTML = plan.samples
     .map((sample) => {
       const weather = sample.weather;
       const details = weather ? [
@@ -271,13 +402,13 @@ function renderList(plan) {
         weather.windMph == null ? "" : `${weather.windMph} mph wind`,
         weather.visibilityMiles == null ? "" : `${weather.visibilityMiles} mi visibility`
       ].filter(Boolean).join(" · ") : "";
-      const source = forecastSourceText(weather);
+      const source = forecastSourceText(weather, timeZone);
 
       return `
         <article class="forecast-card">
           ${weatherIcon(sample, "list-icon")}
           <div class="forecast-main">
-            <h3>${formatTime(sample.eta)} · Mile ${sample.distanceMiles}</h3>
+            <h3>${formatTime(sample.eta, timeZone)}</h3>
             <div class="weather-row">
               <span>${weatherText(sample)}</span>
               <span>${riskLabel(riskClass(sample))} risk</span>
@@ -292,6 +423,31 @@ function renderList(plan) {
       `;
     })
     .join("");
+  list.querySelectorAll("h3").forEach((heading, index) => {
+    heading.textContent += ` · ${locations[index]}`;
+  });
+}
+
+function renderList(plan, catalog) {
+  forecastList.replaceChildren();
+  if (!plan.legs) {
+    renderLegForecast(forecastList, plan, catalog);
+    return;
+  }
+  for (const [index, leg] of plan.legs.entries()) {
+    const group = document.createElement("section");
+    group.className = "forecast-leg";
+    const date = document.createElement("p");
+    date.className = "leg-date";
+    date.textContent = `Leg ${index + 1} · ${legDate(leg)}`;
+    const heading = document.createElement("h3");
+    heading.textContent = `${leg.from.name} to ${leg.to.name}`;
+    const list = document.createElement("div");
+    list.className = "forecast-list";
+    renderLegForecast(list, leg, catalog);
+    group.append(date, heading, list);
+    forecastList.append(group);
+  }
 }
 
 function renderWarnings(plan) {
@@ -302,10 +458,14 @@ function renderWarnings(plan) {
   }
 
   warnings.classList.remove("hidden");
-  warnings.innerHTML = plan.warnings.map((warning) => `<div>${warning}</div>`).join("");
+  warnings.replaceChildren(...plan.warnings.map((warning) => {
+    const line = document.createElement("div");
+    line.textContent = warning;
+    return line;
+  }));
 }
 
-function renderPlan(plan) {
+function renderPlan(plan, catalog) {
   currentPlan = plan;
   appShell.classList.add("trip-planned");
   editTrip.classList.remove("hidden");
@@ -316,8 +476,12 @@ function renderPlan(plan) {
   document.querySelector("#distance").textContent = plan.route.distanceMiles;
   document.querySelector("#duration").textContent = formatDuration(plan.route.durationMinutes);
   document.querySelector("#risk").textContent = riskLabel(plan.summary.worstRisk);
-  renderMap();
-  renderList(plan);
+  mapLeg.replaceChildren(new Option("Full trip", "all"), ...(plan.legs || []).map((leg, index) =>
+    new Option(`Leg ${index + 1} · ${legDate(leg)} · ${leg.to.name}`, String(index))
+  ));
+  mapLegPicker.classList.toggle("hidden", !plan.legs);
+  selectMapLeg();
+  renderList(plan, catalog);
   renderWarnings(plan);
 }
 
@@ -377,7 +541,7 @@ async function requestPlan(data) {
   }
   if (typeof payload?.error === "string" && payload.error.trim()) throw new Error(payload.error);
   if (!response.ok) throw new Error(`The trip planner could not complete the request (HTTP ${response.status}). Try again in a moment.`);
-  if (!payload?.route || !Array.isArray(payload.samples)) {
+  if (!payload?.route || !(Array.isArray(payload.samples) || payload.legs?.length > 1)) {
     throw new Error("The trip planner did not return a route. Try again in a moment.");
   }
   return payload;
@@ -388,8 +552,7 @@ async function submitTrip(event) {
   if (planTripButton.disabled) return;
   planningError.textContent = "";
   setDepartureMinimum();
-  const data = Object.fromEntries(new FormData(form).entries());
-  const departureDate = localDateFromInput(data.departureTime);
+  const departureDate = localDateFromInput(departureInput.value);
   const minimumDate = localDateFromInput(departureInput.min);
   if (!departureDate || !minimumDate || departureDate < minimumDate) {
     departureInput.setCustomValidity("Choose a departure time that is not in the past.");
@@ -397,7 +560,7 @@ async function submitTrip(event) {
     return;
   }
   departureInput.setCustomValidity("");
-  data.departureTime = departureDate.toISOString();
+  const data = { departureTime: departureDate.toISOString() };
   setPlanning(true);
 
   try {
@@ -409,12 +572,22 @@ async function submitTrip(event) {
     data.to = to.name;
     data.fromCityId = from.id;
     data.toCityId = to.id;
+    if (legFields.length) {
+      data.onwardLegs = [];
+      for (const { picker, departure } of legFields) {
+        const destination = picker.resolve(catalog);
+        if (!destination) return;
+        data.onwardLegs.push({ to: destination.name, toCityId: destination.id, departureTime: departure.value });
+        picker.close();
+      }
+    }
     fromPicker.close();
     toPicker.close();
-    renderPlan(await requestPlan(data));
+    renderPlan(await requestPlan(data), catalog);
   } catch (error) {
     if (appShell.classList.contains("trip-planned")) reopenPlanner();
     planningError.textContent = error.message;
+    planningError.scrollIntoView({ block: "nearest" });
   } finally {
     setPlanning(false);
   }
@@ -429,9 +602,30 @@ document.querySelector("#departureTime").addEventListener("input", clearDepartur
 document.querySelector("#departureTime").addEventListener("change", clearDepartureError);
 editTrip.addEventListener("click", reopenPlanner);
 reverseTrip.addEventListener("click", reverseRoute);
+toInput.addEventListener("input", refreshLegFields);
+onwardLegs.addEventListener("input", refreshLegFields);
+addLeg.addEventListener("click", addLegFields);
+mapLeg.addEventListener("change", selectMapLeg);
 mapTab.addEventListener("click", () => switchView("map"));
 listTab.addEventListener("click", () => switchView("list"));
-new ResizeObserver(renderMap).observe(mapCanvas);
+zoomIn.addEventListener("click", () => zoomMap(1));
+zoomOut.addEventListener("click", () => zoomMap(-1));
+fitRoute.addEventListener("click", resetMap);
+mapScene.addEventListener("keydown", handleMapKey);
+mapScene.addEventListener("pointerdown", (event) => {
+  if (!event.isPrimary || event.button !== 0 || event.target.closest("button")) return;
+  mapDrag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  mapScene.setPointerCapture(event.pointerId);
+  mapScene.classList.add("dragging");
+});
+mapScene.addEventListener("pointermove", (event) => {
+  if (event.pointerId !== mapDrag?.id) return;
+  mapLayers.style.transform = `translate(${event.clientX - mapDrag.x}px, ${event.clientY - mapDrag.y}px)`;
+});
+mapScene.addEventListener("pointerup", finishMapDrag);
+mapScene.addEventListener("pointercancel", finishMapDrag);
+mapScene.addEventListener("lostpointercapture", finishMapDrag);
+new ResizeObserver(() => renderMap()).observe(mapCanvas);
 
 loadCityCatalog().catch(() => {});
 setDefaultDeparture();

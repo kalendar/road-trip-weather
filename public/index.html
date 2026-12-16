@@ -46,9 +46,34 @@
             <input id="departureTime" name="departureTime" type="datetime-local" required>
           </label>
 
+          <div id="onwardLegs" class="onward-legs"></div>
+          <button id="addLeg" class="secondary-action add-leg" type="button">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14M12 5v14"></path></svg>
+            Add destination
+          </button>
           <button type="submit">Plan trip</button>
         </form>
       </section>
+
+      <template id="legTemplate">
+        <fieldset class="trip-leg">
+          <legend></legend>
+          <button class="secondary-action icon-action remove-leg" type="button" title="Remove destination">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"></path></svg>
+          </button>
+          <p class="leg-origin"></p>
+          <div class="city-field">
+            <label>To</label>
+            <input role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off" required>
+            <ul class="city-options" role="listbox" hidden></ul>
+            <span class="city-status" role="status"></span>
+          </div>
+          <label>
+            <span>Leave (local time)</span>
+            <input type="datetime-local" required>
+          </label>
+        </fieldset>
+      </template>
 
       <section class="results-panel" aria-live="polite">
         <div id="emptyState" class="empty-state">
@@ -84,7 +109,27 @@
           </div>
 
           <section id="mapView" class="map-view" role="tabpanel" aria-labelledby="mapTab">
-            <div id="mapCanvas" class="map-canvas"></div>
+            <label id="mapLegPicker" class="map-leg-picker hidden">
+              <span>Map route</span>
+              <select id="mapLeg"></select>
+            </label>
+            <div id="mapCanvas" class="map-canvas">
+              <div id="mapScene" class="map-scene" role="region" aria-label="Route map" tabindex="0">
+                <div id="mapLayers" class="map-layers"></div>
+              </div>
+              <div class="map-controls" role="group" aria-label="Map controls">
+                <button id="zoomIn" class="secondary-action icon-action" type="button" aria-label="Zoom in" title="Zoom in">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"></path></svg>
+                </button>
+                <button id="zoomOut" class="secondary-action icon-action" type="button" aria-label="Zoom out" title="Zoom out">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path></svg>
+                </button>
+                <button id="fitRoute" class="secondary-action icon-action" type="button" aria-label="Fit route" title="Fit route">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"></path></svg>
+                </button>
+              </div>
+              <a class="map-attribution" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap</a>
+            </div>
           </section>
 
           <section id="listView" class="list-view hidden" role="tabpanel" aria-labelledby="listTab">

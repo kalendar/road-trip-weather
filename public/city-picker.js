@@ -14,7 +14,7 @@ function loadCityCatalog() {
   return cityCatalogRequest;
 }
 
-function createCityPicker(input) {
+function createCityPicker(input, onSelect) {
   const list = document.getElementById(input.getAttribute("aria-controls"));
   const status = input.parentElement.querySelector(".city-status");
   let selected = null;
@@ -42,6 +42,7 @@ function createCityPicker(input) {
 
   function select(city) {
     setValue(city.name, city);
+    onSelect?.();
   }
 
   function activate(index) {

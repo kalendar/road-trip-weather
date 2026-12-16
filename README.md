@@ -9,6 +9,7 @@ https://roadtrippy.netlify.app
 ## Run the web app
 
 ```bash
+npm ci
 npm start
 ```
 
@@ -21,15 +22,19 @@ The planner uses public APIs:
 
 If OSRM is unavailable, the planner falls back to an estimated route between endpoints. Weather forecasts still require network access.
 
+Use **Add destination** to extend a trip. Each added leg starts at the previous destination and uses that city's local time. A departure cannot be earlier than the previous leg's estimated arrival. The map can show the full route or an individual leg; the forecast list groups stops by leg and departure date.
+
 ## City data
 
 Autocomplete and routing endpoints use representative coordinates from the [2026 U.S. Census Places Gazetteer](https://www.census.gov/geographies/reference-files/time-series/geo/gazetteer-files.html), limited to the lower 48 states and D.C. The browser searches the bundled catalog without sending keystrokes to a geocoder. Places that aren't in the Census file won't appear.
 
-To rebuild the catalog from the official national archive:
+To rebuild the catalog and its city time-zone lookup (using [geo-tz](https://github.com/evansiroky/node-geo-tz)) from the official national archive:
 
 ```bash
 unzip -p 2026_Gaz_place_national.zip 2026_Gaz_place_national.txt | node scripts/build-cities.js
 ```
+
+The derived time-zone lookup, `src/city-time-zones.json`, uses [Timezone Boundary Builder](https://github.com/evansiroky/timezone-boundary-builder) data derived from [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The lookup is available under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
 
 ## MCP server
 
@@ -62,7 +67,12 @@ Input:
 {
   "from": "Boston, MA",
   "to": "Portland, ME",
-  "departureTime": "2026-07-05T08:00:00",
-  "intervalMinutes": 30
+  "departureTime": "2027-07-05T08:00:00-04:00",
+  "intervalMinutes": 30,
+  "onwardLegs": [
+    { "to": "Bangor, ME", "departureTime": "2027-07-06T08:00" }
+  ]
 }
 ```
+
+Omit `onwardLegs` for a single-leg plan. Specify an explicit offset for the first departure when calling the tool; onward departure strings use the previous destination's clock without an offset.

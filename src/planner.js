@@ -1,4 +1,5 @@
 const { resolveCity } = require("./city-catalog");
+const { timeZoneFor, parseLocalDeparture, formatArrival } = require("./local-departure");
 const OSRM_URL = "https://router.project-osrm.org/route/v1/driving";
 const OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast";
 const USER_AGENT = "BetterDriveWeather/0.1 (local road trip weather planner)";
@@ -411,13 +412,7 @@ function downsampleCoordinates(coordinates, limit = 420) {
   return result;
 }
 
-async function planTrip(input = {}) {
-  const from = resolveCity(input.from || input.departureCity, input.fromCityId, "Departure city");
-  const to = resolveCity(input.to || input.destinationCity, input.toCityId, "Destination city");
-  const departure = parseDeparture(input.departureTime || input.leaveAt);
-  const intervalMinutes = Math.max(15, Math.min(120, Number(input.intervalMinutes || DEFAULT_INTERVAL_MINUTES)));
-
-  const route = await routeBetween(from, to);
+async function completeLeg({ from, to, departure, route, departureTimeZone }, intervalMinutes) {
   const warnings = [...route.warnings];
   const samples = sampleRoute(route, departure, intervalMinutes);
   const samplesWithWeather = await attachWeather(samples, warnings);
@@ -427,18 +422,89 @@ async function planTrip(input = {}) {
     from,
     to,
     departureTime: departure.toISOString(),
+    arrivalTime: samples.at(-1).eta,
+    ...(departureTimeZone ? { departureTimeZone } : {}),
     intervalMinutes,
     route: {
       provider: route.provider,
       distanceMiles: round(route.distanceMeters / METERS_PER_MILE, 1),
       durationMinutes: Math.round(route.durationSeconds / 60),
-      averageSpeedMph: round((route.distanceMeters / METERS_PER_MILE) / (route.durationSeconds / 3600), 0),
+      averageSpeedMph: route.durationSeconds > 0 ? round((route.distanceMeters / METERS_PER_MILE) / (route.durationSeconds / 3600), 0) : 0,
       speedLimitOffsetMph: SPEED_LIMIT_OFFSET_MPH,
       coordinates: downsampleCoordinates(route.coordinates).map(([lon, lat]) => [round(lon, 5), round(lat, 5)])
     },
     summary: summarize(samplesWithWeather),
     samples: samplesWithWeather,
     warnings
+  };
+}
+
+async function mapWithConcurrency(items, limit, fn) {
+  const output = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(items.length, limit) }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      output[index] = await fn(items[index]);
+    }
+  }));
+  return output;
+}
+
+async function planTrip(input = {}) {
+  const from = resolveCity(input.from || input.departureCity, input.fromCityId, "Departure city");
+  const to = resolveCity(input.to || input.destinationCity, input.toCityId, "Destination city");
+  const departure = parseDeparture(input.departureTime || input.leaveAt);
+  const requestedInterval = Number(input.intervalMinutes || DEFAULT_INTERVAL_MINUTES);
+  const intervalMinutes = Number.isFinite(requestedInterval)
+    ? Math.max(15, Math.min(120, requestedInterval))
+    : DEFAULT_INTERVAL_MINUTES;
+  const onwardLegs = input.onwardLegs ?? [];
+  if (!Array.isArray(onwardLegs)) throw new Error("Onward legs must be a list.");
+
+  const legs = [{ from, to, departure }];
+  for (const [index, leg] of onwardLegs.entries()) {
+    const legNumber = index + 2;
+    const origin = legs.at(-1).to;
+    const destination = resolveCity(leg?.to, leg?.toCityId, `Leg ${legNumber} destination`);
+    const departureTimeZone = timeZoneFor(origin);
+    const nextDeparture = parseLocalDeparture(leg?.departureTime, origin, departureTimeZone, legNumber);
+    if (nextDeparture < legs.at(-1).departure) {
+      throw new Error(`Leg ${legNumber} leaves ${origin.name} before the previous leg even departs.`);
+    }
+    legs.push({ from: origin, to: destination, departure: nextDeparture, departureTimeZone });
+  }
+
+  const routes = await mapWithConcurrency(legs, 4, ({ from, to }) => routeBetween(from, to));
+  for (const [index, leg] of legs.entries()) {
+    leg.route = routes[index];
+    if (index === 0) continue;
+    const previous = legs[index - 1];
+    const arrival = new Date(previous.departure.getTime() + previous.route.durationSeconds * 1000);
+    if (leg.departure < arrival) {
+      const localArrival = formatArrival(arrival, leg.departureTimeZone);
+      throw new Error(`Leg ${index + 1} leaves ${leg.from.name} before the estimated arrival (${localArrival}). Choose a later departure.`);
+    }
+  }
+
+  if (legs.length === 1) return completeLeg(legs[0], intervalMinutes);
+
+  const planned = await mapWithConcurrency(legs, 3, (leg) => completeLeg(leg, intervalMinutes));
+  return {
+    generatedAt: new Date().toISOString(),
+    from,
+    to: planned.at(-1).to,
+    departureTime: planned[0].departureTime,
+    arrivalTime: planned.at(-1).arrivalTime,
+    intervalMinutes,
+    route: {
+      provider: planned.every((leg) => leg.route.provider === "osrm") ? "osrm" : "mixed",
+      distanceMiles: round(planned.reduce((total, leg) => total + leg.route.distanceMiles, 0)),
+      durationMinutes: Math.round(routes.reduce((total, route) => total + route.durationSeconds, 0) / 60)
+    },
+    summary: summarize(planned.flatMap((leg) => leg.samples)),
+    legs: planned,
+    warnings: planned.flatMap((leg, index) => leg.warnings.map((warning) => `Leg ${index + 1}: ${warning}`))
   };
 }
 

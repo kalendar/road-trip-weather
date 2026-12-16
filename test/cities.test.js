@@ -6,6 +6,18 @@ const { resolveCity } = require("../src/city-catalog");
 
 const catalog = createCityCatalog(rows);
 
+test("finds the closest Census place by geography, not by the route's endpoint states", () => {
+  assert.equal(catalog.nearest(39.05668, -82.61765).name, "Jackson, OH");
+  assert.equal(catalog.nearest(38.904243, -77.016524).name, "Washington, DC");
+
+  const nearby = createCityCatalog([
+    ["1", "Latitude offset", "WA", 48.4, -122, 1],
+    ["2", "Longitude offset", "WA", 48, -121.5, 1]
+  ]);
+  assert.equal(nearby.nearest(48, -122).id, "2");
+  assert.equal(createCityCatalog([]).nearest(48, -122), null);
+});
+
 test("the Census snapshot covers the lower 48 plus D.C., with no out-of-scope places", () => {
   const states = new Set(rows.map((row) => row[2]));
   const expected = "AL AZ AR CA CO CT DE DC FL GA ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY";

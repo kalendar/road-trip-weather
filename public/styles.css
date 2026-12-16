@@ -33,7 +33,8 @@ body {
 }
 
 button,
-input {
+input,
+select {
   font: inherit;
 }
 
@@ -128,6 +129,55 @@ h2 {
   display: grid;
   gap: 12px;
   margin-top: 18px;
+}
+
+.onward-legs,
+.trip-leg {
+  display: grid;
+  gap: 12px;
+}
+
+.onward-legs:empty {
+  display: none;
+}
+
+.trip-leg {
+  position: relative;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 12px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.trip-leg legend {
+  padding: 0 4px;
+  font-size: 0.86rem;
+  font-weight: 750;
+}
+
+.leg-origin {
+  margin: 0;
+  padding-right: 52px;
+  min-height: 44px;
+  display: grid;
+  align-content: center;
+  color: var(--muted);
+  font-size: 0.86rem;
+  overflow-wrap: anywhere;
+}
+
+.remove-leg {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+}
+
+.add-leg {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
 }
 
 label {
@@ -352,6 +402,21 @@ button:disabled {
   box-shadow: 0 4px 14px rgba(33, 46, 43, 0.08);
 }
 
+.map-leg-picker {
+  margin-bottom: 8px;
+}
+
+.map-leg-picker select {
+  min-height: 44px;
+  min-width: 0;
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+}
+
 .map-canvas {
   position: relative;
   min-height: 520px;
@@ -361,14 +426,36 @@ button:disabled {
   background: #dce5dd;
 }
 
+.map-scene,
+.map-layers,
 .tile-layer {
   position: absolute;
   inset: 0;
+}
+
+.map-scene {
+  cursor: grab;
+  overflow: clip;
+  touch-action: none;
+  user-select: none;
+}
+
+.map-scene.dragging {
+  cursor: grabbing;
+}
+
+.map-scene:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: -2px;
+}
+
+.tile-layer {
   background: #dce5dd;
 }
 
 .map-tile {
   position: absolute;
+  pointer-events: none;
   user-select: none;
 }
 
@@ -413,6 +500,30 @@ button:disabled {
   text-decoration: none;
 }
 
+.map-controls {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 4;
+  display: grid;
+  gap: 4px;
+}
+
+.map-controls svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.map-controls [aria-disabled="true"] {
+  color: var(--muted);
+  cursor: default;
+}
+
 .meta-row,
 .weather-row {
   display: flex;
@@ -426,6 +537,28 @@ button:disabled {
 .forecast-list {
   display: grid;
   gap: 10px;
+}
+
+.forecast-leg {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.forecast-leg + .forecast-leg {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+
+.forecast-leg > h3 {
+  margin: 3px 0 10px;
+  font-size: 1.05rem;
+}
+
+.leg-date {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 700;
 }
 
 .forecast-card {
@@ -442,6 +575,8 @@ button:disabled {
 .forecast-main {
   display: grid;
   gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .forecast-main h3 {
@@ -606,6 +741,10 @@ button:disabled {
   .planner-panel {
     position: sticky;
     top: 22px;
+  }
+
+  .app-shell:not(.trip-planned) .planner-panel:has(.trip-leg) {
+    position: static;
   }
 
   .trip-form {
