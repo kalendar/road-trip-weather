@@ -9,7 +9,7 @@
     "dev": "node server.js",
     "mcp": "node mcp-server.js",
     "test": "node --test",
-    "check": "node --check server.js && node --check mcp-server.js && node --check src/planner.js && node --check src/city-catalog.js && node --check src/local-departure.js && node --check public/app.js && node --check public/cities.js && node --check public/city-picker.js && node --check public/map-viewport.js && node --check scripts/build-cities.js && node --check scripts/build-city-time-zones.js && node --check netlify/functions/plan.js && node --check netlify/functions/health.js"
+    "check": "node --check server.js && node --check mcp-server.js && node --check src/planner.js && node --check src/city-catalog.js && node --check src/local-departure.js && node --check public/app.js && node --check public/cities.js && node --check public/city-picker.js && node --check public/map-viewport.js && node --check public/saved-trips.js && node --check scripts/build-cities.js && node --check scripts/build-city-time-zones.js && node --check netlify/functions/plan.js && node --check netlify/functions/health.js"
   },
   "engines": {
     "node": ">=18"

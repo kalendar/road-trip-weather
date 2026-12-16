@@ -25,6 +25,13 @@
         </div>
         <div id="planningStatus" class="planner-message" role="status"></div>
         <div id="planningError" class="planner-message planner-error" role="alert"></div>
+        <div class="saved-trip-actions">
+          <button id="showSavedTrips" class="secondary-action" type="button" aria-haspopup="dialog">Saved trips</button>
+          <button id="saveTrip" class="secondary-action hidden" type="button">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>
+            <span>Save trip</span>
+          </button>
+        </div>
 
         <form id="tripForm" class="trip-form">
           <div class="city-field">
@@ -54,6 +61,20 @@
           <button type="submit">Plan trip</button>
         </form>
       </section>
+
+      <dialog id="savedTripsDialog" aria-labelledby="savedTripsTitle">
+        <div class="saved-trips-heading">
+          <h2 id="savedTripsTitle">Saved trips</h2>
+          <form method="dialog">
+            <button class="secondary-action icon-action" aria-label="Close saved trips" type="submit" autofocus>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"></path></svg>
+            </button>
+          </form>
+        </div>
+        <p id="savedTripsError" class="planner-message planner-error" role="alert"></p>
+        <p id="noSavedTrips" class="saved-trip-meta">No saved trips in this browser.</p>
+        <ul id="savedTripList"></ul>
+      </dialog>
 
       <template id="legTemplate">
         <fieldset class="trip-leg">
@@ -144,6 +165,7 @@
     <script src="/cities.js"></script>
     <script src="/city-picker.js"></script>
     <script src="/map-viewport.js"></script>
+    <script src="/saved-trips.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

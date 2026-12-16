@@ -28,8 +28,17 @@ const legTemplate = document.querySelector("#legTemplate");
 const addLeg = document.querySelector("#addLeg");
 const mapLeg = document.querySelector("#mapLeg");
 const mapLegPicker = document.querySelector("#mapLegPicker");
+const showSavedTrips = document.querySelector("#showSavedTrips");
+const saveTrip = document.querySelector("#saveTrip");
+const savedTripsDialog = document.querySelector("#savedTripsDialog");
+const savedTripsError = document.querySelector("#savedTripsError");
+const noSavedTrips = document.querySelector("#noSavedTrips");
+const savedTripList = document.querySelector("#savedTripList");
+const { nextDayDeparture, sameItinerary, readSavedTrips, saveItinerary, removeItinerary } = savedTripTools;
 
 let currentPlan = null;
+let currentItinerary = null;
+let isPlanning = false;
 let renderedMap;
 let mapCoordinates;
 let visibleLegs;
@@ -82,13 +91,16 @@ function setDefaultDeparture() {
   document.querySelector("#departureTime").value = datetimeLocalValue(nextHalfHourOrHour());
 }
 
-function setPlanning(isPlanning) {
+function setPlanning(planning) {
+  isPlanning = planning;
   planningStatus.textContent = isPlanning ? "Planning\u2026" : "";
   planTripButton.disabled = isPlanning;
   reverseTrip.disabled = isPlanning;
   editTrip.disabled = isPlanning;
   addLeg.disabled = isPlanning;
+  showSavedTrips.disabled = isPlanning;
   for (const { remove } of legFields) remove.disabled = isPlanning;
+  updateSaveButton();
 }
 
 function formatTime(isoString, timeZone) {
@@ -118,11 +130,13 @@ function refreshLegFields() {
   reverseTrip.classList.toggle("hidden", legFields.length > 0);
 }
 
-function addLegFields() {
+function addLegFields({ focus = true, refresh = true } = {}) {
   planningError.textContent = "";
+  const previousDeparture = legFields.at(-1)?.departure.value ?? departureInput.value;
   const fieldset = legTemplate.content.firstElementChild.cloneNode(true);
   const destination = fieldset.querySelector('[role="combobox"]');
   const departure = fieldset.querySelector('input[type="datetime-local"]');
+  departure.value = nextDayDeparture(previousDeparture);
   const remove = fieldset.querySelector(".remove-leg");
   const origin = fieldset.querySelector(".leg-origin");
   const listbox = fieldset.querySelector('[role="listbox"]');
@@ -138,8 +152,8 @@ function addLegFields() {
   const picker = createCityPicker(destination, refreshLegFields);
   const leg = { fieldset, destination, departure, remove, picker };
   legFields.push(leg);
-  refreshLegFields();
-  destination.focus();
+  if (refresh) refreshLegFields();
+  if (focus) destination.focus();
   remove.addEventListener("click", () => {
     const index = legFields.indexOf(leg);
     legFields.splice(index, 1);
@@ -148,6 +162,7 @@ function addLegFields() {
     refreshLegFields();
     (legFields[index]?.destination || addLeg).focus();
   });
+  return leg;
 }
 
 function formatDuration(minutes) {
@@ -465,8 +480,9 @@ function renderWarnings(plan) {
   }));
 }
 
-function renderPlan(plan, catalog) {
+function renderPlan(plan, catalog, itinerary) {
   currentPlan = plan;
+  currentItinerary = itinerary;
   appShell.classList.add("trip-planned");
   editTrip.classList.remove("hidden");
   emptyState.classList.add("hidden");
@@ -483,12 +499,129 @@ function renderPlan(plan, catalog) {
   selectMapLeg();
   renderList(plan, catalog);
   renderWarnings(plan);
+  updateSaveButton();
 }
 
 function reopenPlanner() {
   appShell.classList.remove("trip-planned");
   editTrip.classList.add("hidden");
+  updateSaveButton();
   document.querySelector("#from").focus();
+}
+
+function updateSaveButton() {
+  saveTrip.classList.toggle("hidden", !currentItinerary || !appShell.classList.contains("trip-planned"));
+  let alreadySaved = false;
+  try {
+    alreadySaved = !!currentItinerary && readSavedTrips(localStorage).some((trip) => sameItinerary(trip, currentItinerary));
+  } catch {
+    // Keep the action available so saving can report a storage error.
+  }
+  saveTrip.querySelector("span").textContent = alreadySaved ? "Saved" : "Save trip";
+  saveTrip.disabled = isPlanning || alreadySaved;
+}
+
+function saveCurrentTrip() {
+  try {
+    saveItinerary(localStorage, currentItinerary);
+    planningError.textContent = "";
+    updateSaveButton();
+    showSavedTrips.focus();
+  } catch {
+    planningError.textContent = "This browser could not save the trip. Check your storage settings and try again.";
+  }
+}
+
+function showSavedTripList() {
+  savedTripsError.textContent = "";
+  savedTripList.replaceChildren();
+  noSavedTrips.hidden = true;
+  let trips;
+  try {
+    trips = readSavedTrips(localStorage);
+  } catch {
+    savedTripsError.textContent = "Saved trips could not be read from this browser.";
+    return;
+  }
+  noSavedTrips.hidden = trips.length > 0;
+  for (const [index, trip] of trips.entries()) {
+    const row = document.createElement("li");
+    const title = document.createElement("h3");
+    title.textContent = `${trip.from} to ${trip.onwardLegs.at(-1)?.to || trip.to}`;
+    const meta = document.createElement("p");
+    meta.className = "saved-trip-meta";
+    const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+    const count = trip.onwardLegs.length + 1;
+    meta.textContent = `${date.format(new Date(trip.departureTime))} · ${count} ${count === 1 ? "leg" : "legs"}`;
+    const actions = document.createElement("div");
+    actions.className = "saved-trip-row-actions";
+    const open = document.createElement("button");
+    open.type = "button";
+    open.textContent = "Open trip";
+    open.addEventListener("click", () => openSavedTrip(trip));
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "secondary-action";
+    remove.textContent = "Remove";
+    remove.setAttribute("aria-label", `Remove saved trip: ${title.textContent}`);
+    remove.addEventListener("click", () => {
+      try {
+        removeItinerary(localStorage, trip);
+        updateSaveButton();
+        showSavedTripList();
+        const next = savedTripList.children[index] || savedTripList.lastElementChild;
+        (next?.querySelector("button") || savedTripsDialog.querySelector("[autofocus]")).focus();
+      } catch {
+        savedTripsError.textContent = "This browser could not remove the saved trip.";
+      }
+    });
+    actions.append(open, remove);
+    row.append(title, meta, actions);
+    savedTripList.append(row);
+  }
+}
+
+async function openSavedTrip(trip) {
+  savedTripsDialog.close();
+  planningError.textContent = "";
+  setPlanning(true);
+  try {
+    const catalog = await loadCityCatalog();
+    function restoreCity(picker, name, id) {
+      const city = catalog.byId.get(id);
+      picker.setValue(city?.name || name, city);
+    }
+    restoreCity(fromPicker, trip.from, trip.fromCityId);
+    restoreCity(toPicker, trip.to, trip.toCityId);
+    departureInput.value = datetimeLocalValue(new Date(trip.departureTime));
+    departureInput.setCustomValidity("");
+    setDepartureMinimum();
+    onwardLegs.replaceChildren();
+    legFields.length = 0;
+    for (const saved of trip.onwardLegs) {
+      const leg = addLegFields({ focus: false, refresh: false });
+      restoreCity(leg.picker, saved.to, saved.toCityId);
+      leg.departure.value = saved.departureTime;
+    }
+    refreshLegFields();
+    currentPlan = null;
+    currentItinerary = null;
+    results.classList.add("hidden");
+    emptyState.classList.remove("hidden");
+    reopenPlanner();
+    if (Date.parse(trip.departureTime) < minimumDepartureDate().getTime()) {
+      planningError.textContent = "This trip's first departure has passed. Update the departure dates, then plan the trip again.";
+      departureInput.focus();
+      return;
+    }
+    renderPlan(await requestPlan(trip), catalog, trip);
+  } catch (error) {
+    planningError.textContent = error.message;
+    planningError.scrollIntoView({ block: "nearest" });
+  } finally {
+    setPlanning(false);
+    if (appShell.classList.contains("trip-planned")) showSavedTrips.focus();
+  }
 }
 
 function reverseRoute() {
@@ -583,7 +716,7 @@ async function submitTrip(event) {
     }
     fromPicker.close();
     toPicker.close();
-    renderPlan(await requestPlan(data), catalog);
+    renderPlan(await requestPlan(data), catalog, data);
   } catch (error) {
     if (appShell.classList.contains("trip-planned")) reopenPlanner();
     planningError.textContent = error.message;
@@ -604,7 +737,16 @@ editTrip.addEventListener("click", reopenPlanner);
 reverseTrip.addEventListener("click", reverseRoute);
 toInput.addEventListener("input", refreshLegFields);
 onwardLegs.addEventListener("input", refreshLegFields);
-addLeg.addEventListener("click", addLegFields);
+addLeg.addEventListener("click", () => addLegFields());
+saveTrip.addEventListener("click", saveCurrentTrip);
+showSavedTrips.addEventListener("click", () => {
+  showSavedTripList();
+  savedTripsDialog.showModal();
+});
+window.addEventListener("storage", () => {
+  updateSaveButton();
+  if (savedTripsDialog.open) showSavedTripList();
+});
 mapLeg.addEventListener("change", selectMapLeg);
 mapTab.addEventListener("click", () => switchView("map"));
 listTab.addEventListener("click", () => switchView("list"));

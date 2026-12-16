@@ -125,6 +125,75 @@ h2 {
   color: var(--red);
 }
 
+.saved-trip-actions,
+.saved-trip-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.saved-trip-actions {
+  margin-top: 10px;
+}
+
+.saved-trip-actions #saveTrip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#savedTripsDialog {
+  width: min(460px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  overflow-wrap: anywhere;
+}
+
+#savedTripsDialog::backdrop {
+  background: rgba(24, 33, 31, 0.42);
+}
+
+.saved-trips-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#savedTripList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#savedTripList li {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+#savedTripList h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.saved-trip-meta {
+  margin: 6px 0 10px;
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+
+.saved-trip-row-actions button {
+  min-height: 44px;
+  padding: 7px 12px;
+  font-size: 0.86rem;
+}
+
 .trip-form {
   display: grid;
   gap: 12px;

@@ -24,6 +24,8 @@ If OSRM is unavailable, the planner falls back to an estimated route between end
 
 Use **Add destination** to extend a trip. Each added leg starts at the previous destination and uses that city's local time. A departure cannot be earlier than the previous leg's estimated arrival. The map can show the full route or an individual leg; the forecast list groups stops by leg and departure date.
 
+New legs start with the previous leg's departure time on the next calendar day. After planning, use **Save trip** to keep the itinerary in the current browser, then open it from **Saved trips** to request fresh forecasts. If the first departure has passed, the itinerary opens for editing instead.
+
 ## City data
 
 Autocomplete and routing endpoints use representative coordinates from the [2026 U.S. Census Places Gazetteer](https://www.census.gov/geographies/reference-files/time-series/geo/gazetteer-files.html), limited to the lower 48 states and D.C. The browser searches the bundled catalog without sending keystrokes to a geocoder. Places that aren't in the Census file won't appear.
